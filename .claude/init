@@ -2,7 +2,7 @@
 
 ## Project Summary
 CLI tool identifying rare book first editions from copyright page images.
-POC scope: 50 Golden Age sci-fi books, 6 publishers, Qwen3-VL-8B via MLX.
+POC scope: 50 Golden Age sci-fi books, 6 publishers, Qwen3-VL-32B via transformers.
 
 ## Pipeline
 ```
@@ -10,35 +10,48 @@ Copyright page image → VLM extraction → Match to books.json → Apply publis
 ```
 
 ## Current Status
-**Phase 0 - Documentation complete, no code yet.**
+**Phase 1 COMPLETE** (2024-12-26)
 
-Next: Phase 1 (Project scaffold + model client)
+Completed:
+- Project scaffold (src/bookscout/)
+- pyproject.toml with dependencies
+- Config module (pydantic-settings)
+- VLM client for Qwen3-VL-32B
+- CLI with health command
+- Makefile
+- Basic tests (4 passing)
+
+**Next: Phase 2 - Seed reference data**
+- Create publishers.json (6 publishers with rules)
+- Create books.json (50 books)
+- Create data loader module
+- Add data tests
+
+**Before starting Phase 2:**
+- Consider testing Phase 1 model loading:
+  ```bash
+  source .venv/bin/activate
+  BOOKSCOUT_MODEL_ID="Qwen/Qwen3-VL-2B-Instruct" bookscout health --load-model
+  ```
 
 ## Key Commands
 ```bash
-# After Phase 1+
-pip install -e ".[dev]"
+source .venv/bin/activate
 bookscout health
-bookscout identify <image> -v
+bookscout health --load-model  # Downloads model, tests inference
 make test
 make lint
 ```
 
-## Development Workflow
-1. Read DEVELOPMENT_PLAN.md for current phase tasks
-2. Check ARCHITECTURE.md for component specs
-3. Build phase to completion before moving on
-4. Test each component as you go
-
 ## Quick Reference
 
-**Tech stack:** Python 3.11+, typer, pydantic, rich, thefuzz, MLX
+**Model:** Qwen3-VL-32B-Instruct (via transformers + MPS)
 
 **Publishers (6):** Gnome Press, Putnam, Doubleday, Ballantine, Scribner's, Chilton
 
 **Success criteria:** >80% verdict accuracy on test set
 
 ## Files to Read First
-- DEVELOPMENT_PLAN.md - Phase tasks (start here)
+- DEVELOPMENT_PLAN.md - Phase tasks
 - ARCHITECTURE.md - Specs and schemas
 - CLAUDE.md - Full project context
