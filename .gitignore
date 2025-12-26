@@ -44,6 +44,6 @@ logs/
 data/test_images/
 
 # Model weights (too large for git)
-models/
+/models/
 *.bin
 *.safetensors
