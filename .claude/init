@@ -1,0 +1,44 @@
+# Book Scout POC - Claude Code Init
+
+## Project Summary
+CLI tool identifying rare book first editions from copyright page images.
+POC scope: 50 Golden Age sci-fi books, 6 publishers, Qwen3-VL-8B via MLX.
+
+## Pipeline
+```
+Copyright page image → VLM extraction → Match to books.json → Apply publisher rules → Verdict
+```
+
+## Current Status
+**Phase 0 - Documentation complete, no code yet.**
+
+Next: Phase 1 (Project scaffold + model client)
+
+## Key Commands
+```bash
+# After Phase 1+
+pip install -e ".[dev]"
+bookscout health
+bookscout identify <image> -v
+make test
+make lint
+```
+
+## Development Workflow
+1. Read DEVELOPMENT_PLAN.md for current phase tasks
+2. Check ARCHITECTURE.md for component specs
+3. Build phase to completion before moving on
+4. Test each component as you go
+
+## Quick Reference
+
+**Tech stack:** Python 3.11+, typer, pydantic, rich, thefuzz, MLX
+
+**Publishers (6):** Gnome Press, Putnam, Doubleday, Ballantine, Scribner's, Chilton
+
+**Success criteria:** >80% verdict accuracy on test set
+
+## Files to Read First
+- DEVELOPMENT_PLAN.md - Phase tasks (start here)
+- ARCHITECTURE.md - Specs and schemas
+- CLAUDE.md - Full project context
