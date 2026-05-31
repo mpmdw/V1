@@ -1,0 +1,55 @@
+{
+  "publishers": {
+    "gnome-press": {
+      "name": "Gnome Press",
+      "aliases": ["Gnome", "GNOME PRESS", "Gnome Press, Inc.", "Gnome Press Inc"],
+      "eras": [
+        {
+          "start_year": 1948,
+          "end_year": 1958,
+          "first_edition_rules": [
+            {
+              "rule_type": "REQUIRES_STATEMENT",
+              "value": "First Edition",
+              "description": "Copyright page must state \"First Edition\""
+            },
+            {
+              "rule_type": "NUMBER_LINE_ABSENT",
+              "value": null,
+              "description": "Gnome Press did not print number lines; a number line indicates a later treatment"
+            }
+          ]
+        }
+      ]
+    },
+    "putnam": {
+      "name": "G.P. Putnam's Sons",
+      "aliases": [
+        "Putnam",
+        "Putnams",
+        "Putnam's",
+        "G.P. Putnam's Sons",
+        "GP Putnam's Sons",
+        "G. P. Putnam's Sons"
+      ],
+      "eras": [
+        {
+          "start_year": 1950,
+          "end_year": 1980,
+          "first_edition_rules": [
+            {
+              "rule_type": "REQUIRES_STATEMENT",
+              "value": "First Edition",
+              "description": "Copyright page must state \"First Edition\""
+            },
+            {
+              "rule_type": "NUMBER_LINE_STARTS_WITH",
+              "value": 1,
+              "description": "When a number line is present it must begin with 1 for a first printing"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

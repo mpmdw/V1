@@ -1,0 +1,12 @@
+{
+  "_comment": "Add one entry per labeled copyright-page image placed in data/test_images/. Set is_first_printing to the verified ground truth. book_id must match a key in books.json.",
+  "test_cases": [
+    {
+      "image": "foundation_1951_first.jpg",
+      "expected": {
+        "book_id": "foundation-1951",
+        "is_first_printing": true
+      }
+    }
+  ]
+}

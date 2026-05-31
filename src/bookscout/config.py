@@ -3,11 +3,16 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
+    """Application settings loaded from environment variables.
+
+    Most settings use the ``BOOKSCOUT_`` prefix (e.g. ``BOOKSCOUT_MODEL_ID``).
+    The OpenRouter API key is also read from the conventional ``OPENROUTER_API_KEY``.
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -21,18 +26,29 @@ class Settings(BaseSettings):
     data_dir: Path = Path(__file__).parent.parent.parent / "data"
     logs_dir: Path = Path(__file__).parent.parent.parent / "logs"
 
-    # Model settings
-    model_id: str = "Qwen/Qwen3-VL-32B-Instruct"
-    device: str = "auto"  # "auto", "cuda", "mps", "cpu"
-    torch_dtype: str = "auto"  # "auto", "float16", "bfloat16", "float32"
+    # --- Model backend selection ---
+    # "openrouter" (default, hosted API), "transformers" (local), or "mlx" (local Apple Silicon)
+    backend: str = "openrouter"
+    model_id: str = "qwen/qwen3-vl-8b-instruct"
+    device: str = "auto"  # used by local backends only
+    torch_dtype: str = "auto"  # used by the transformers backend only
 
-    # Inference settings
+    # --- OpenRouter settings (used when backend == "openrouter") ---
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_api_key: str | None = Field(
+        default=None,
+        # accept BOOKSCOUT_OPENROUTER_API_KEY or the conventional OPENROUTER_API_KEY
+        validation_alias=AliasChoices("BOOKSCOUT_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
+    )
+    request_timeout: float = 120.0
+
+    # --- Inference settings ---
     max_new_tokens: int = 2048
     temperature: float = 0.1
     top_p: float = 0.9
     do_sample: bool = True
 
-    # Matching settings
+    # --- Matching settings ---
     match_threshold: float = 0.70
     title_weight: float = 0.60
     author_weight: float = 0.40

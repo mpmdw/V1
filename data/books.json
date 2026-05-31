@@ -1,0 +1,111 @@
+{
+  "books": {
+    "foundation-1951": {
+      "title": "Foundation",
+      "author": "Isaac Asimov",
+      "first_edition": {
+        "publisher": "gnome-press",
+        "year": 1951,
+        "points": ["\"First Edition\" stated on copyright page", "No number line"],
+        "value_range": [3000, 15000]
+      }
+    },
+    "foundation-and-empire-1952": {
+      "title": "Foundation and Empire",
+      "author": "Isaac Asimov",
+      "first_edition": {
+        "publisher": "gnome-press",
+        "year": 1952,
+        "points": ["\"First Edition\" stated on copyright page", "No number line"],
+        "value_range": [1500, 6000]
+      }
+    },
+    "second-foundation-1953": {
+      "title": "Second Foundation",
+      "author": "Isaac Asimov",
+      "first_edition": {
+        "publisher": "gnome-press",
+        "year": 1953,
+        "points": ["\"First Edition\" stated on copyright page", "No number line"],
+        "value_range": [1200, 5000]
+      }
+    },
+    "i-robot-1950": {
+      "title": "I, Robot",
+      "author": "Isaac Asimov",
+      "first_edition": {
+        "publisher": "gnome-press",
+        "year": 1950,
+        "points": [
+          "\"First Edition\" stated on copyright page",
+          "No number line",
+          "Scarce in original dust jacket"
+        ],
+        "value_range": [5000, 25000]
+      }
+    },
+    "against-the-fall-of-night-1953": {
+      "title": "Against the Fall of Night",
+      "author": "Arthur C. Clarke",
+      "first_edition": {
+        "publisher": "gnome-press",
+        "year": 1953,
+        "points": ["\"First Edition\" stated on copyright page", "No number line"],
+        "value_range": [400, 1500]
+      }
+    },
+    "starship-troopers-1959": {
+      "title": "Starship Troopers",
+      "author": "Robert A. Heinlein",
+      "first_edition": {
+        "publisher": "putnam",
+        "year": 1959,
+        "points": ["\"First Edition\" stated on copyright page"],
+        "value_range": [2000, 8000]
+      }
+    },
+    "stranger-in-a-strange-land-1961": {
+      "title": "Stranger in a Strange Land",
+      "author": "Robert A. Heinlein",
+      "first_edition": {
+        "publisher": "putnam",
+        "year": 1961,
+        "points": [
+          "\"First Edition\" stated on copyright page",
+          "$4.50 price on dust jacket flap"
+        ],
+        "value_range": [3000, 12000]
+      }
+    },
+    "glory-road-1963": {
+      "title": "Glory Road",
+      "author": "Robert A. Heinlein",
+      "first_edition": {
+        "publisher": "putnam",
+        "year": 1963,
+        "points": ["\"First Edition\" stated on copyright page"],
+        "value_range": [400, 1500]
+      }
+    },
+    "the-moon-is-a-harsh-mistress-1966": {
+      "title": "The Moon Is a Harsh Mistress",
+      "author": "Robert A. Heinlein",
+      "first_edition": {
+        "publisher": "putnam",
+        "year": 1966,
+        "points": ["\"First Edition\" stated on copyright page"],
+        "value_range": [800, 3000]
+      }
+    },
+    "the-man-in-the-high-castle-1962": {
+      "title": "The Man in the High Castle",
+      "author": "Philip K. Dick",
+      "first_edition": {
+        "publisher": "putnam",
+        "year": 1962,
+        "points": ["\"First Edition\" stated on copyright page"],
+        "value_range": [3000, 10000]
+      }
+    }
+  }
+}
