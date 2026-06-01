@@ -89,7 +89,17 @@ def health(
     table.add_row("Backend", "[blue]CONFIG[/blue]", settings.backend)
     table.add_row("Model ID", "[blue]CONFIG[/blue]", settings.model_id)
 
-    if settings.backend == "openrouter":
+    if settings.backend == "anthropic":
+        if settings.anthropic_api_key:
+            table.add_row("Anthropic key", "[green]OK[/green]", "set")
+        else:
+            table.add_row(
+                "Anthropic key",
+                "[red]MISSING[/red]",
+                "Set ANTHROPIC_API_KEY in env or .env",
+            )
+            all_ok = False
+    elif settings.backend == "openrouter":
         if settings.openrouter_api_key:
             table.add_row("OpenRouter key", "[green]OK[/green]", "set")
         else:

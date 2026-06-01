@@ -1,8 +1,8 @@
 """Vision Language Model client with pluggable backends.
 
-The default backend is **OpenRouter** (a hosted, OpenAI-compatible API) which needs no
-local model download. Local backends (`transformers`, and later `mlx`) are available by
-setting ``BOOKSCOUT_BACKEND`` and installing the matching optional dependencies.
+The default backend is **Anthropic** (Claude vision via the Messages API), so a single
+``ANTHROPIC_API_KEY`` powers both page-reading and the web-search judgment. Other backends:
+``openrouter`` (hosted, OpenAI-compatible) and ``transformers``/``mlx`` (local).
 
 Downstream code should only use :class:`VLMClient` / :func:`get_vlm_client` and never care
 which backend is active.
@@ -11,6 +11,7 @@ which backend is active.
 from __future__ import annotations
 
 import base64
+import io
 import time
 from pathlib import Path
 
@@ -31,23 +32,125 @@ class VLMError(RuntimeError):
     """Raised when a model backend fails unrecoverably (config, network, or API error)."""
 
 
+_MIME = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
 def _image_to_data_url(image_path: Path) -> str:
-    """Read an image file and encode it as a base64 data URL."""
-    suffix = image_path.suffix.lower()
-    mime = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-        ".gif": "image/gif",
-    }.get(suffix, "image/jpeg")
+    """Read an image file and encode it as a base64 data URL (used by the OpenRouter path)."""
+    mime = _MIME.get(image_path.suffix.lower(), "image/jpeg")
     encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{encoded}"
+
+
+def _image_to_jpeg_base64(image_path: Path, max_dim: int = 1568) -> tuple[str, str]:
+    """Open an image, downscale so its longest side is <= ``max_dim``, return (media_type, b64).
+
+    Phone photos are frequently 3-12 MB and larger than hosted APIs accept; downscaling to
+    ~1568px (Anthropic's recommended max) keeps requests small, fast, and within limits
+    without hurting copyright-page legibility.
+    """
+    from PIL import Image
+
+    img = Image.open(image_path).convert("RGB")
+    w, h = img.size
+    scale = min(1.0, max_dim / max(w, h)) if max(w, h) else 1.0
+    if scale < 1.0:
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return "image/jpeg", base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 # --------------------------------------------------------------------------- #
 # Backends
 # --------------------------------------------------------------------------- #
+
+
+class _AnthropicBackend:
+    """Hosted vision inference via the Anthropic Messages API (Claude)."""
+
+    def __init__(self, model_id: str):
+        self.model_id = model_id
+        self._loaded = False
+
+    def load(self) -> None:
+        if not settings.anthropic_api_key:
+            raise VLMError(
+                "ANTHROPIC_API_KEY is not set. Add it to your environment or a .env file "
+                "(ANTHROPIC_API_KEY=sk-ant-...)."
+            )
+        self._loaded = True
+
+    def unload(self) -> None:
+        self._loaded = False
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._loaded
+
+    def generate(
+        self, image_path: Path, prompt: str, max_new_tokens: int, temperature: float
+    ) -> str:
+        import httpx
+
+        if not self._loaded:
+            self.load()
+
+        media_type, b64 = _image_to_jpeg_base64(image_path)
+        payload = {
+            "model": self.model_id,
+            "max_tokens": max_new_tokens,
+            "temperature": temperature,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": media_type, "data": b64},
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        }
+        headers = {
+            "x-api-key": settings.anthropic_api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        try:
+            resp = httpx.post(
+                "https://api.anthropic.com/v1/messages",
+                json=payload,
+                headers=headers,
+                timeout=settings.request_timeout,
+            )
+        except httpx.HTTPError as e:
+            raise VLMError(f"Anthropic request failed: {e}") from e
+
+        if resp.status_code != 200:
+            raise VLMError(f"Anthropic returned HTTP {resp.status_code}: {resp.text[:500]}")
+
+        try:
+            data = resp.json()
+            parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
+            return "".join(parts)
+        except (KeyError, IndexError, ValueError) as e:
+            raise VLMError(f"Unexpected Anthropic response shape: {resp.text[:500]}") from e
+
+    def info(self) -> dict:
+        return {
+            "backend": "anthropic",
+            "model_id": self.model_id,
+            "api_key_set": bool(settings.anthropic_api_key),
+        }
 
 
 class _OpenRouterBackend:
@@ -61,7 +164,7 @@ class _OpenRouterBackend:
         if not settings.openrouter_api_key:
             raise VLMError(
                 "OPENROUTER_API_KEY is not set. Add it to your environment or a .env file "
-                "(OPENROUTER_API_KEY=sk-or-...), or switch BOOKSCOUT_BACKEND to a local backend."
+                "(OPENROUTER_API_KEY=sk-or-...), or switch BOOKSCOUT_BACKEND to another backend."
             )
         self._loaded = True
 
@@ -99,7 +202,6 @@ class _OpenRouterBackend:
         headers = {
             "Authorization": f"Bearer {settings.openrouter_api_key}",
             "Content-Type": "application/json",
-            # Optional attribution headers OpenRouter recommends:
             "HTTP-Referer": "https://github.com/bookscout/bookscout",
             "X-Title": "BookScout",
         }
@@ -233,16 +335,20 @@ class _TransformersBackend:
 
 def _make_backend(backend: str, model_id: str, device: str):
     backend = backend.lower()
+    if backend == "anthropic":
+        return _AnthropicBackend(model_id)
     if backend == "openrouter":
         return _OpenRouterBackend(model_id)
     if backend == "transformers":
         return _TransformersBackend(model_id, device)
     if backend == "mlx":
         raise VLMError(
-            "The 'mlx' backend is not implemented yet. Use 'openrouter' (default) or "
-            "'transformers'. (Install the mlx extra and implement _MLXBackend to enable.)"
+            "The 'mlx' backend is not implemented yet. Use 'anthropic' (default), 'openrouter', "
+            "or 'transformers'."
         )
-    raise VLMError(f"Unknown backend '{backend}'. Use 'openrouter' or 'transformers'.")
+    raise VLMError(
+        f"Unknown backend '{backend}'. Use 'anthropic', 'openrouter', or 'transformers'."
+    )
 
 
 # --------------------------------------------------------------------------- #

@@ -22,8 +22,7 @@ def test_settings_paths():
 def test_settings_model_defaults():
     """Test model settings have sensible defaults."""
     settings = get_settings()
-    # Default model is a Qwen3-VL variant (HF "Qwen/..." or OpenRouter "qwen/..." slug).
-    assert "qwen" in settings.model_id.lower()
+    assert settings.model_id  # a model is configured
     assert settings.max_new_tokens > 0
     assert 0 <= settings.temperature <= 1
 
@@ -36,6 +35,7 @@ def test_settings_match_thresholds():
 
 
 def test_settings_backend_default():
-    """Default backend is openrouter for the hosted MVP."""
+    """Default backend is anthropic so one ANTHROPIC_API_KEY powers vision + search."""
     settings = get_settings()
-    assert settings.backend == "openrouter"
+    assert settings.backend == "anthropic"
+    assert settings.search_provider == "anthropic"

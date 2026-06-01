@@ -31,12 +31,20 @@ class Settings(BaseSettings):
     db_path: Path = _ROOT / "bookscout.db"
 
     # --- Vision model backend (image -> structured fields) ---
-    backend: str = "openrouter"  # "openrouter" | "transformers" | "mlx"
-    model_id: str = "qwen/qwen3-vl-8b-instruct"
+    # "anthropic" (default; one key for everything) | "openrouter" | "transformers" | "mlx"
+    backend: str = "anthropic"
+    model_id: str = "claude-sonnet-4-6"
     device: str = "auto"  # used by local backends only
     torch_dtype: str = "auto"  # used by the transformers backend only
 
-    # --- OpenRouter settings ---
+    # --- Anthropic settings (shared by vision + search) ---
+    anthropic_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BOOKSCOUT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+    )
+    anthropic_search_model: str = "claude-sonnet-4-6"
+
+    # --- OpenRouter settings (only if a backend/provider is set to openrouter) ---
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_api_key: str | None = Field(
         default=None,
@@ -45,14 +53,9 @@ class Settings(BaseSettings):
     request_timeout: float = 120.0
 
     # --- Search agent (edition/value judgment via web search) ---
-    search_provider: str = "openrouter"  # "openrouter" (uses :online) | "anthropic"
-    # OpenRouter slug for the reasoning model; web search is enabled by appending ":online".
+    search_provider: str = "anthropic"  # "anthropic" (native web_search) | "openrouter" (:online)
+    # OpenRouter slug for the reasoning model (only used when search_provider == "openrouter").
     search_model: str = "anthropic/claude-3.5-sonnet"
-    anthropic_api_key: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("BOOKSCOUT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
-    )
-    anthropic_search_model: str = "claude-sonnet-4-6"
     search_max_tokens: int = 1500
     value_confidence_threshold: float = 0.5  # withhold value below this confidence
 
