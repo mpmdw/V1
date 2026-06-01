@@ -3,6 +3,23 @@
 > Identify rare-book first editions from a photo — what the page shows, the edition/printing,
 > and an estimated value, with cited sources.
 
+## Run Locally
+
+```bash
+cd V1
+# the repo already has a .venv with deps; otherwise:  pip install -e ".[dev]"
+echo 'ANTHROPIC_API_KEY=sk-ant-...' > .env     # one key powers vision + search
+.venv/bin/bookscout-web                         # → http://127.0.0.1:8000
+```
+
+Open **http://127.0.0.1:8000** and upload a photo of the **copyright page** (back of the
+title page). Adding the title page and dust-jacket flap too gives the most confident result —
+the app merges fields across photos. First run with no `.venv`? Use `pip install -e ".[dev]"`
+first. Full setup/run notes: **[WEB_BETA.md](WEB_BETA.md)**.
+
+> **Privacy/security:** while it runs on `127.0.0.1` the key never leaves your Mac or reaches
+> the browser. Key-exposure concerns only apply if you later deploy to a public server.
+
 ---
 
 ## Current Status — Working Web Beta (June 2026)
@@ -30,22 +47,7 @@ Upload photo(s)
 
 Key difference from the original POC: the web beta is **not limited to a hardcoded book
 list** — the search agent researches whatever it sees, so it works on (more or less) any
-book, not just the seed titles.
-
-### Run it
-
-```bash
-cd V1
-# the repo already has a .venv with deps; otherwise:  pip install -e ".[dev]"
-echo 'ANTHROPIC_API_KEY=sk-ant-...' > .env     # one key powers vision + search
-.venv/bin/bookscout-web                         # → http://127.0.0.1:8000
-```
-
-Upload a photo of the **copyright page** (back of the title page). Adding the title page and
-dust-jacket flap too gives the most confident result — the app merges fields across photos.
-
-> **Privacy/security:** while it runs on `127.0.0.1` the key never leaves your Mac or reaches
-> the browser. Key-exposure concerns only apply if you later deploy to a public server.
+book, not just the seed titles. (See **[Run Locally](#run-locally)** above to start it.)
 
 ### How we got here
 
