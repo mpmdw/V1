@@ -12,6 +12,7 @@ are returned as ``SearchJudgment(error=...)`` rather than raised.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from bookscout.config import settings
@@ -68,25 +69,61 @@ def _build_user_prompt(extraction: BookExtraction, spotted: list[dict[str, Any]]
     return "\n".join(lines)
 
 
+def _parse_confidence(val: Any) -> float:
+    """Accept a 0..1 number, a 0..100 number, or a word ('high'/'medium'/'low')."""
+    if isinstance(val, (int, float)):
+        f = float(val)
+        return f / 100.0 if f > 1.0 else f
+    if isinstance(val, str):
+        words = {"high": 0.85, "medium": 0.6, "moderate": 0.6, "low": 0.3}
+        if val.strip().lower() in words:
+            return words[val.strip().lower()]
+        try:
+            f = float(val)
+            return f / 100.0 if f > 1.0 else f
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def _as_int(val: Any) -> int | None:
+    """Coerce a possibly-stringy number (e.g. '$1,200') to int, or None."""
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return int(val)
+    if isinstance(val, str):
+        digits = re.sub(r"[^\d]", "", val)
+        return int(digits) if digits else None
+    return None
+
+
 def _judgment_from_json(data: dict[str, Any], raw: str) -> SearchJudgment:
     sources = []
     for s in data.get("sources", []) or []:
         if isinstance(s, dict):
             sources.append(Source(title=s.get("title"), url=s.get("url")))
+    explanation = (data.get("explanation") or "").strip()
+    if len(explanation) > 400:  # safety net; the prompt asks for one short sentence
+        explanation = explanation[:397].rstrip() + "…"
     return SearchJudgment(
         title=data.get("title"),
         author=data.get("author"),
         publisher=data.get("publisher"),
-        year=data.get("year"),
+        year=_as_int(data.get("year")),
         edition_guess=data.get("edition_guess"),
         printing_guess=data.get("printing_guess"),
-        is_first_edition=data.get("is_first_edition"),
-        confidence=float(data.get("confidence") or 0.0),
-        value_low=data.get("value_low"),
-        value_high=data.get("value_high"),
+        is_first_edition=data.get("is_first_edition")
+        if isinstance(data.get("is_first_edition"), bool)
+        else None,
+        confidence=_parse_confidence(data.get("confidence")),
+        value_low=_as_int(data.get("value_low")),
+        value_high=_as_int(data.get("value_high")),
         value_currency=data.get("value_currency") or "USD",
         value_basis=data.get("value_basis"),
-        explanation=data.get("explanation") or "",
+        explanation=explanation,
         sources=sources,
         raw_response=raw,
     )
@@ -137,27 +174,28 @@ def _run_openrouter(user_prompt: str) -> SearchJudgment:
 _RESEARCH_SYSTEM = """You are a rare-book identification assistant. You receive fields \
 extracted from photographs of a single book, plus deterministic signals computed from them.
 
-Use web search to:
-1. Identify the work (title, author) and this specific edition/printing (publisher, year).
-2. Find the issue points that distinguish a TRUE first edition / first printing for THIS \
-title and publisher, and judge whether the observed signals match them.
-3. ONLY IF you can identify the edition/printing with reasonable confidence, estimate a \
-current fair-market value range in USD for a typical-condition copy, and say what it is based \
-on (dealer listings, auction records, price guides).
+Use web search to determine, for THIS specific copy:
+1. The work and edition/printing (publisher, year, first edition? first printing?).
+2. Whether the observed signals match the known issue points for a true first printing.
+3. A current fair-market value range in USD (only if you can identify the edition with \
+reasonable confidence), and what it is based on.
 
-Cite real sources for every claim. Do not invent issue points, values, or URLs. If the \
-evidence is thin or contradictory, say so. Write your findings in plain prose."""
+Be CONCISE: a few short sentences of findings. Cite real sources; do not invent issue \
+points, values, or URLs. Do NOT output a JSON object — just brief prose findings."""
 
-_EXTRACT_SYSTEM = """Convert the assistant's book-research notes into a single JSON object. \
-Output ONLY the JSON object, starting with {. Use null where the notes are unsure. Schema:
+_EXTRACT_SYSTEM = """Convert the research notes into ONE JSON object. Output ONLY the JSON, \
+starting with {. Keep "explanation" to ONE short sentence (<=200 chars). Use null when \
+unsure. "confidence" MUST be a decimal number 0..1 (HIGH=0.85, MEDIUM=0.6, LOW=0.3). \
+Schema:
 {
   "title": string|null, "author": string|null, "publisher": string|null, "year": int|null,
   "edition_guess": string|null, "printing_guess": string|null,
-  "is_first_edition": true|false|null, "confidence": number 0..1,
+  "is_first_edition": true|false|null, "confidence": number,
   "value_low": int|null, "value_high": int|null, "value_currency": "USD",
   "value_basis": string|null, "explanation": string,
   "sources": [ {"title": string, "url": string} ]
-}"""
+}
+Do not include any field not in this schema. Keep the whole object compact."""
 
 
 def _anthropic_post(payload: dict, headers: dict):
@@ -225,7 +263,8 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
     # --- Step 2: coerce the prose into strict JSON (no tools, JSON prefill) ---
     extract_payload = {
         "model": settings.anthropic_search_model,
-        "max_tokens": settings.search_max_tokens,
+        # Generous budget so the compact JSON object can't be truncated mid-string.
+        "max_tokens": 1024,
         "system": _EXTRACT_SYSTEM,
         "messages": [
             {"role": "user", "content": f"Research notes:\n\n{research_text}"},
@@ -241,8 +280,11 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
         data = parse_extraction_json(text2)
         judgment = _judgment_from_json(data, research_text)
     except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError):
-        # Coercion failed — still return the prose findings + citations rather than nothing.
-        judgment = SearchJudgment(explanation=research_text, raw_response=research_text)
+        # Coercion failed — summarize the prose (first ~2 sentences) rather than dumping it all.
+        summary = " ".join(re.split(r"(?<=[.!?])\s+", research_text)[:2]).strip()
+        if len(summary) > 400:
+            summary = summary[:397].rstrip() + "…"
+        judgment = SearchJudgment(explanation=summary, raw_response=research_text)
 
     if not judgment.sources and cited:
         judgment.sources = cited

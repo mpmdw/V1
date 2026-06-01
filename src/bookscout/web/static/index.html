@@ -33,6 +33,10 @@
   .next { margin-top: 14px; background: #f4f8fc; border: 1px solid #d6e4f0; border-radius: 8px; padding: 12px 14px; }
   .next strong { color: var(--accent); }
   .next ul { margin: 6px 0 0; }
+  .explain { background:#fafafa; border-left:3px solid var(--line); padding:8px 12px; border-radius:4px; }
+  .sources { margin-top: 12px; }
+  .sources summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+  .sources ul { margin: 8px 0 0; }
 </style>
 </head>
 <body>
@@ -126,11 +130,19 @@ function render(d) {
     ].filter(Boolean));
   }
 
-  if (d.explanation) html += `<p>${esc(d.explanation)}</p>`;
+  if (d.explanation) html += `<p class="explain">${esc(d.explanation)}</p>`;
 
-  if ((d.sources||[]).length) {
-    html += `<strong>Sources</strong><ul>` + d.sources.map(s =>
-      `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') + `</ul>`;
+  // De-duplicate sources by URL (research often cites the same listing several times).
+  const seen = new Set();
+  const uniq = (d.sources||[]).filter(s => {
+    const key = (s.url||s.title||'').trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key); return true;
+  }).slice(0, 6);
+  if (uniq.length) {
+    html += `<details class="sources"><summary>Sources (${uniq.length})</summary><ul>` +
+      uniq.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') +
+      `</ul></details>`;
   }
   html += suggestions(d) + caveats(d) + `</div>`;
   result.innerHTML = html;
