@@ -171,20 +171,19 @@ def _run_openrouter(user_prompt: str) -> SearchJudgment:
         )
 
 
-_RESEARCH_SYSTEM = """You are a rare-book identification assistant. You receive fields \
-extracted from photographs of a single book, plus deterministic signals computed from them.
+_AGENT_SYSTEM = """You are a rare-book identification assistant. You are given fields \
+extracted from photos of a single book.
 
-Use web search to determine, for THIS specific copy:
-1. The work and edition/printing (publisher, year, first edition? first printing?).
-2. Whether the observed signals match the known issue points for a true first printing.
-3. A current fair-market value range in USD (only if you can identify the edition with \
-reasonable confidence), and what it is based on.
+Use the web_search tool to determine, for THIS specific copy: the work and edition/printing \
+(publisher, year, first edition? first printing?), whether the observed signals match the \
+known issue points for a true first printing, and a current fair-market value range in USD \
+from real dealer/auction listings (only if you can identify the edition with reasonable \
+confidence).
 
-Be CONCISE: a few short sentences of findings. Cite real sources; do not invent issue \
-points, values, or URLs. Do NOT output a JSON object — just brief prose findings."""
-
-_EXTRACT_SYSTEM = """Convert the research notes into a call to the record_book_judgment tool. \
-Keep "explanation" to ONE short sentence (<=200 chars). Use null when the notes are unsure."""
+Then you MUST finish by calling the record_book_judgment tool exactly once with your \
+conclusion. Do NOT answer in plain prose. Keep "explanation" to ONE short sentence \
+(<=200 chars). Use a confidence between 0 and 1. Provide value_low/value_high only if you \
+found real prices; cite the listings you used. Do not invent issue points, values, or URLs."""
 
 # Schema for the forced structured-output tool. The API validates the model's output
 # against this, so the result is guaranteed-shaped — no fragile text parsing.
@@ -209,6 +208,17 @@ _JUDGMENT_TOOL = {
             "value_high": {"type": ["integer", "null"], "description": "USD, no $ or commas"},
             "value_basis": {"type": ["string", "null"]},
             "explanation": {"type": "string", "description": "ONE short sentence."},
+            "sources": {
+                "type": "array",
+                "description": "Listings/pages used for the judgment.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "url": {"type": "string"},
+                    },
+                },
+            },
         },
         "required": ["confidence", "explanation"],
     },
@@ -216,22 +226,36 @@ _JUDGMENT_TOOL = {
 
 
 def _anthropic_post(payload: dict, headers: dict):
+    """POST to the Messages API with one automatic retry on 429 (rate limit)."""
+    import time
+
     import httpx
 
-    return httpx.post(
-        "https://api.anthropic.com/v1/messages",
-        json=payload,
-        headers=headers,
-        timeout=settings.request_timeout,
-    )
+    for attempt in range(2):
+        resp = httpx.post(
+            "https://api.anthropic.com/v1/messages",
+            json=payload,
+            headers=headers,
+            timeout=settings.request_timeout,
+        )
+        if resp.status_code == 429 and attempt == 0:
+            try:
+                wait = float(resp.headers.get("retry-after", "8"))
+            except ValueError:
+                wait = 8.0
+            time.sleep(min(wait, 20.0))
+            continue
+        return resp
+    return resp
 
 
 def _run_anthropic(user_prompt: str) -> SearchJudgment:
-    """Two-step: (1) research with web search, (2) force a structured tool call.
+    """Single agentic call: web_search + a forced final record_book_judgment tool call.
 
-    Step 2 uses Anthropic's forced ``tool_choice`` so the model must return a JSON object
-    validated against ``_JUDGMENT_TOOL`` server-side — the result is guaranteed-shaped, so
-    it can never fall through to dumping the raw research prose.
+    Doing both in ONE request (the search loop runs server-side) keeps us under the
+    per-minute input-token rate limit — two separate calls, each carrying the full web-search
+    context, blew past it. ``tool_choice: auto`` lets the model search first, then we look for
+    the structured judgment block.
     """
     import httpx
 
@@ -243,17 +267,19 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }
-
-    # --- Step 1: research (web search, free-form prose) ---
-    research_payload = {
+    payload = {
         "model": settings.anthropic_search_model,
         "max_tokens": settings.search_max_tokens,
-        "system": _RESEARCH_SYSTEM,
-        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}],
+        "system": _AGENT_SYSTEM,
+        "tools": [
+            {"type": "web_search_20250305", "name": "web_search", "max_uses": 3},
+            _JUDGMENT_TOOL,
+        ],
         "messages": [{"role": "user", "content": user_prompt}],
     }
+
     try:
-        resp = _anthropic_post(research_payload, headers)
+        resp = _anthropic_post(payload, headers)
     except httpx.HTTPError as e:
         return SearchJudgment(error=f"Search request failed: {e}")
     if resp.status_code != 200:
@@ -264,51 +290,42 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
     except ValueError as e:
         return SearchJudgment(error=f"Search returned non-JSON envelope: {e}")
 
-    research_text_parts: list[str] = []
+    # Collect any prose, web-search citations, and the structured judgment from the response.
+    prose_parts: list[str] = []
     cited: list[Source] = []
+    tool_input: dict | None = None
     for block in body.get("content", []):
-        if block.get("type") == "text":
-            research_text_parts.append(block.get("text", ""))
+        btype = block.get("type")
+        if btype == "text":
+            prose_parts.append(block.get("text", ""))
             for c in block.get("citations", []) or []:
                 if c.get("url"):
                     cited.append(Source(title=c.get("title"), url=c.get("url")))
-    research_text = "".join(research_text_parts).strip()
+        elif btype == "tool_use" and block.get("name") == "record_book_judgment":
+            tool_input = block.get("input", {})
 
-    if not research_text:
-        return SearchJudgment(error="Search agent returned no usable findings.")
-
-    # --- Step 2: forced structured output via a tool call ---
-    extract_payload = {
-        "model": settings.anthropic_search_model,
-        "max_tokens": 1024,
-        "system": _EXTRACT_SYSTEM,
-        "tools": [_JUDGMENT_TOOL],
-        "tool_choice": {"type": "tool", "name": "record_book_judgment"},
-        "messages": [{"role": "user", "content": f"Research notes:\n\n{research_text}"}],
-    }
-    try:
-        resp2 = _anthropic_post(extract_payload, headers)
-        if resp2.status_code != 200:
-            raise ValueError(f"HTTP {resp2.status_code}: {resp2.text[:200]}")
-        body2 = resp2.json()
-        tool_input = next(
-            (b.get("input", {}) for b in body2.get("content", []) if b.get("type") == "tool_use"),
-            None,
-        )
-        if tool_input is None:
-            raise ValueError("no tool_use block in response")
-        judgment = _judgment_from_json(tool_input, research_text)
-    except (httpx.HTTPError, KeyError, ValueError) as e:
-        # Last-resort fallback: a short prose summary + a debug note (should be rare now).
-        summary = " ".join(re.split(r"(?<=[.!?])\s+", research_text)[:2]).strip()
+    if tool_input is not None:
+        judgment = _judgment_from_json(tool_input, "".join(prose_parts))
+    else:
+        # Model answered in prose without the judgment tool — summarize rather than dump.
+        prose = "".join(prose_parts).strip()
+        summary = " ".join(re.split(r"(?<=[.!?])\s+", prose)[:2]).strip()
         if len(summary) > 400:
             summary = summary[:397].rstrip() + "…"
         judgment = SearchJudgment(
-            explanation=summary, raw_response=research_text, debug=f"structured step failed: {e}"
+            explanation=summary or "No usable findings.",
+            raw_response=prose or None,
+            debug=f"no judgment tool_use; stop_reason={body.get('stop_reason')}",
         )
 
     if not judgment.sources and cited:
-        judgment.sources = cited
+        # De-duplicate citation URLs.
+        seen, uniq = set(), []
+        for s in cited:
+            if s.url and s.url not in seen:
+                seen.add(s.url)
+                uniq.append(s)
+        judgment.sources = uniq[:6]
     return judgment
 
 
