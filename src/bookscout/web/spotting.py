@@ -52,15 +52,19 @@ def number_line_signal(
 ) -> tuple[int | None, bool | None, str]:
     """Return (lowest_value, indicates_first_printing, note) for a number line.
 
-    A true first printing's number line includes a 1; the lowest number present is the
-    reliable signal (works for ascending and descending lines).
+    The reliable rule: a true first printing's number line contains a **1**. Printers drop
+    the lowest number with each printing, so a line missing the 1 is a later printing.
+
+    Note: in a number line a standalone ``0`` represents 10 (e.g. "1 2 3 4 5 6 7 8 9 0"),
+    so it is never the "lowest" — we normalize 0 -> 10 before taking the minimum.
     """
     nums = [int(x) for x in re.findall(r"\d+", number_line or "")]
     if not nums:
         return None, None, "No number line present."
-    lowest = min(nums)
-    if lowest == 1:
-        return lowest, True, "Number line includes 1 — consistent with a first printing."
+    if 1 in nums:
+        return 1, True, "Number line includes 1 — consistent with a first printing."
+    normalized = [10 if n == 0 else n for n in nums]
+    lowest = min(normalized)
     return (
         lowest,
         False,

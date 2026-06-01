@@ -85,6 +85,11 @@ async def _identify(files: list[UploadFile]) -> JSONResponse:
             "explanation": "Could not read any of the uploaded image(s).",
             "sources": [],
             "caveats": errors or ["No images processed."],
+            "suggestions": [
+                "The copyright page (the back of the title page) — well-lit and in focus.",
+                "The title page (full title and author).",
+                "Avoid glare and fill the frame with the page so the small print is legible.",
+            ],
             "extraction_errors": errors,
         }
         return JSONResponse(payload)

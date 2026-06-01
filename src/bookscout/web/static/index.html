@@ -30,6 +30,9 @@
   a { color: var(--accent); }
   .caveat { color: var(--amber); font-size: .9rem; }
   .spin { display:none; margin-top:14px; color: var(--muted); }
+  .next { margin-top: 14px; background: #f4f8fc; border: 1px solid #d6e4f0; border-radius: 8px; padding: 12px 14px; }
+  .next strong { color: var(--accent); }
+  .next ul { margin: 6px 0 0; }
 </style>
 </head>
 <body>
@@ -93,7 +96,7 @@ function esc(s){ return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<'
 function render(d) {
   if (!d.sufficient_evidence) {
     result.innerHTML = `<div class="card"><div class="verdict amber">Not enough to go on</div>
-      <p>${esc(d.explanation)}</p>${caveats(d)}</div>`;
+      <p>${esc(d.explanation)}</p>${suggestions(d)}${caveats(d)}</div>`;
     return;
   }
   const id = d.identification || {};
@@ -129,8 +132,14 @@ function render(d) {
     html += `<strong>Sources</strong><ul>` + d.sources.map(s =>
       `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') + `</ul>`;
   }
-  html += caveats(d) + `</div>`;
+  html += suggestions(d) + caveats(d) + `</div>`;
   result.innerHTML = html;
+}
+
+function suggestions(d){
+  if (!(d.suggestions||[]).length) return '';
+  return `<div class="next"><strong>📷 To get a better answer, also photograph:</strong><ul>` +
+    d.suggestions.map(s => `<li>${esc(s)}</li>`).join('') + `</ul></div>`;
 }
 
 function rows(heading, pairs) {

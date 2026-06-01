@@ -134,32 +134,71 @@ def _run_openrouter(user_prompt: str) -> SearchJudgment:
         )
 
 
+_RESEARCH_SYSTEM = """You are a rare-book identification assistant. You receive fields \
+extracted from photographs of a single book, plus deterministic signals computed from them.
+
+Use web search to:
+1. Identify the work (title, author) and this specific edition/printing (publisher, year).
+2. Find the issue points that distinguish a TRUE first edition / first printing for THIS \
+title and publisher, and judge whether the observed signals match them.
+3. ONLY IF you can identify the edition/printing with reasonable confidence, estimate a \
+current fair-market value range in USD for a typical-condition copy, and say what it is based \
+on (dealer listings, auction records, price guides).
+
+Cite real sources for every claim. Do not invent issue points, values, or URLs. If the \
+evidence is thin or contradictory, say so. Write your findings in plain prose."""
+
+_EXTRACT_SYSTEM = """Convert the assistant's book-research notes into a single JSON object. \
+Output ONLY the JSON object, starting with {. Use null where the notes are unsure. Schema:
+{
+  "title": string|null, "author": string|null, "publisher": string|null, "year": int|null,
+  "edition_guess": string|null, "printing_guess": string|null,
+  "is_first_edition": true|false|null, "confidence": number 0..1,
+  "value_low": int|null, "value_high": int|null, "value_currency": "USD",
+  "value_basis": string|null, "explanation": string,
+  "sources": [ {"title": string, "url": string} ]
+}"""
+
+
+def _anthropic_post(payload: dict, headers: dict):
+    import httpx
+
+    return httpx.post(
+        "https://api.anthropic.com/v1/messages",
+        json=payload,
+        headers=headers,
+        timeout=settings.request_timeout,
+    )
+
+
 def _run_anthropic(user_prompt: str) -> SearchJudgment:
+    """Two-step: (1) research with web search in prose, (2) coerce to strict JSON.
+
+    Asking for tool use *and* strict JSON in one call is unreliable — the model answers in
+    prose and ignores the JSON instruction. Splitting the steps makes the final output
+    guaranteed-parseable (JSON prefill) while still grounding it in real web research.
+    """
     import httpx
 
     if not settings.anthropic_api_key:
         return SearchJudgment(error="ANTHROPIC_API_KEY not set for the search agent.")
 
-    payload = {
-        "model": settings.anthropic_search_model,
-        "max_tokens": settings.search_max_tokens,
-        # Cache the (static) system prompt across requests.
-        "system": [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
-        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}],
-        "messages": [{"role": "user", "content": user_prompt}],
-    }
     headers = {
         "x-api-key": settings.anthropic_api_key,
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }
+
+    # --- Step 1: research (web search, free-form prose) ---
+    research_payload = {
+        "model": settings.anthropic_search_model,
+        "max_tokens": settings.search_max_tokens,
+        "system": _RESEARCH_SYSTEM,
+        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}],
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
     try:
-        resp = httpx.post(
-            "https://api.anthropic.com/v1/messages",
-            json=payload,
-            headers=headers,
-            timeout=settings.request_timeout,
-        )
+        resp = _anthropic_post(research_payload, headers)
     except httpx.HTTPError as e:
         return SearchJudgment(error=f"Search request failed: {e}")
     if resp.status_code != 200:
@@ -167,25 +206,47 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
 
     try:
         body = resp.json()
-        text_parts: list[str] = []
-        cited: list[Source] = []
-        for block in body.get("content", []):
-            if block.get("type") == "text":
-                text_parts.append(block.get("text", ""))
-                for c in block.get("citations", []) or []:
-                    url = c.get("url")
-                    if url:
-                        cited.append(Source(title=c.get("title"), url=url))
-        text = "".join(text_parts)
-        data = parse_extraction_json(text)
-        judgment = _judgment_from_json(data, text)
-        if not judgment.sources and cited:
-            judgment.sources = cited
-        return judgment
-    except (KeyError, ValueError, json.JSONDecodeError) as e:
-        return SearchJudgment(
-            error=f"Could not parse search response: {e}", raw_response=resp.text[:500]
+    except ValueError as e:
+        return SearchJudgment(error=f"Search returned non-JSON envelope: {e}")
+
+    research_text_parts: list[str] = []
+    cited: list[Source] = []
+    for block in body.get("content", []):
+        if block.get("type") == "text":
+            research_text_parts.append(block.get("text", ""))
+            for c in block.get("citations", []) or []:
+                if c.get("url"):
+                    cited.append(Source(title=c.get("title"), url=c.get("url")))
+    research_text = "".join(research_text_parts).strip()
+
+    if not research_text:
+        return SearchJudgment(error="Search agent returned no usable findings.")
+
+    # --- Step 2: coerce the prose into strict JSON (no tools, JSON prefill) ---
+    extract_payload = {
+        "model": settings.anthropic_search_model,
+        "max_tokens": settings.search_max_tokens,
+        "system": _EXTRACT_SYSTEM,
+        "messages": [
+            {"role": "user", "content": f"Research notes:\n\n{research_text}"},
+            {"role": "assistant", "content": "{"},  # prefill forces a JSON object
+        ],
+    }
+    try:
+        resp2 = _anthropic_post(extract_payload, headers)
+        body2 = resp2.json()
+        text2 = "{" + "".join(
+            b.get("text", "") for b in body2.get("content", []) if b.get("type") == "text"
         )
+        data = parse_extraction_json(text2)
+        judgment = _judgment_from_json(data, research_text)
+    except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError):
+        # Coercion failed — still return the prose findings + citations rather than nothing.
+        judgment = SearchJudgment(explanation=research_text, raw_response=research_text)
+
+    if not judgment.sources and cited:
+        judgment.sources = cited
+    return judgment
 
 
 def run_search(extraction: BookExtraction, spotted: list[dict[str, Any]]) -> SearchJudgment:

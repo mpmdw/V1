@@ -45,3 +45,38 @@ def test_search_error_degrades_gracefully():
     assert resp["value_estimate"] is None
     # Local number-line hint still surfaces.
     assert resp["identification"]["printing_guess"] == "Later printing"
+
+
+def test_insufficient_suggests_what_to_photograph():
+    resp = build_response(BookExtraction(), [], False, None)
+    assert resp["suggestions"]
+    assert any("title page" in s.lower() for s in resp["suggestions"])
+
+
+def test_search_error_includes_suggestions():
+    ext = BookExtraction(title="Dune")  # missing publisher/year/edition
+    j = SearchJudgment(error="search unavailable")
+    resp = build_response(ext, spotted_elements(ext), True, j)
+    assert resp["suggestions"]
+
+
+def test_confident_first_edition_has_no_suggestions():
+    ext = BookExtraction(
+        title="Dune",
+        author="Frank Herbert",
+        publisher="Chilton",
+        year=1965,
+        edition_statement="First Edition",
+        number_line="1 2 3 4 5",
+        price="$5.95",
+    )
+    j = SearchJudgment(
+        title="Dune",
+        is_first_edition=True,
+        confidence=0.8,
+        value_low=1000,
+        value_high=5000,
+        value_basis="listings",
+    )
+    resp = build_response(ext, spotted_elements(ext), True, j)
+    assert resp["suggestions"] == []

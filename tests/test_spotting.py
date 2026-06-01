@@ -28,6 +28,19 @@ def test_number_line_second_printing_starts_at_2():
     assert first is False
 
 
+def test_number_line_with_zero_meaning_ten_is_first():
+    # "0" in a number line means 10; a 1 is present, so this is a first printing.
+    lowest, first, _ = number_line_signal("1 2 3 4 5 6 7 8 9 0", 1)
+    assert first is True
+
+
+def test_number_line_zero_without_one_is_later_printing():
+    # 0 represents 10, so a line "0 9 8 7 6 5 4 3 2" (no 1) is a later printing, lowest=2.
+    lowest, first, _ = number_line_signal("0 9 8 7 6 5 4 3 2", None)
+    assert first is False
+    assert lowest == 2
+
+
 def test_number_line_absent():
     lowest, first, note = number_line_signal(None)
     assert lowest is None and first is None

@@ -10,6 +10,32 @@ from bookscout.search.schemas import SearchJudgment
 from bookscout.web.spotting import number_line_signal
 
 
+def _photo_suggestions(ext: BookExtraction) -> list[str]:
+    """Targeted 'photograph this next' guidance based on what's missing from the extraction."""
+    tips: list[str] = []
+    if not ext.title or not ext.author:
+        tips.append("The title page (the page with the full title and author).")
+    if not ext.publisher or not ext.year:
+        tips.append(
+            "The copyright page (back of the title page) — it lists the publisher and year."
+        )
+    if not ext.edition_statement and not ext.number_line:
+        tips.append(
+            "A close, well-lit shot of the copyright page showing any 'First Edition' line "
+            "and the number line (the row of digits like '1 2 3 4 5 6 7 8 9')."
+        )
+    if not ext.price:
+        tips.append(
+            "The dust-jacket front flap (top corner), which usually shows the original price."
+        )
+    if not tips:
+        tips.append(
+            "A sharper, glare-free photo of the copyright page, or the dust-jacket flap, "
+            "may help confirm the edition."
+        )
+    return tips
+
+
 def build_response(
     ext: BookExtraction,
     spotted: list[dict[str, Any]],
@@ -38,6 +64,7 @@ def build_response(
         "explanation": "",
         "sources": [],
         "caveats": [],
+        "suggestions": [],
     }
 
     # Local, deterministic printing hint from the number line (works even with no web search).
@@ -48,10 +75,8 @@ def build_response(
         )
 
     if not sufficient:
-        resp["explanation"] = (
-            "Not enough identifiable text in the image(s) to assess this book. "
-            "Try a clearer photo of the copyright page (the back of the title page)."
-        )
+        resp["explanation"] = "Not enough identifiable text in the image(s) to assess this book."
+        resp["suggestions"] = _photo_suggestions(ext)
         return resp
 
     if judgment is None or judgment.error:
@@ -64,6 +89,7 @@ def build_response(
         if note:
             resp["caveats"].append(note)
         resp["caveats"].append("Edition/value not confirmed without web research.")
+        resp["suggestions"] = _photo_suggestions(ext)
         return resp
 
     ident = resp["identification"]
@@ -95,5 +121,12 @@ def build_response(
             f"A value was found but confidence ({judgment.confidence:.0%}) is below the "
             f"{settings.value_confidence_threshold:.0%} threshold, so it is withheld."
         )
+
+    # If the edition couldn't be pinned down or confidence is low, suggest what to photograph.
+    if (
+        judgment.is_first_edition is None
+        or judgment.confidence < settings.value_confidence_threshold
+    ):
+        resp["suggestions"] = _photo_suggestions(ext)
 
     return resp
