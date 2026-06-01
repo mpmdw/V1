@@ -56,12 +56,12 @@ def _image_to_data_url(image_path: Path) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
-def _image_to_jpeg_base64(image_path: Path, max_dim: int = 1568) -> tuple[str, str]:
+def _image_to_jpeg_base64(image_path: Path, max_dim: int = 1100) -> tuple[str, str]:
     """Open an image, downscale so its longest side is <= ``max_dim``, return (media_type, b64).
 
-    Phone photos are frequently 3-12 MB and larger than hosted APIs accept; downscaling to
-    ~1568px (Anthropic's recommended max) keeps requests small, fast, and within limits
-    without hurting copyright-page legibility.
+    Phone photos are frequently 3-12 MB and 5000px+; an unscaled image can be ~30k tokens,
+    which alone trips a 30k-tokens/minute rate limit. ~1100px keeps a copyright page fully
+    legible (~1.2k image tokens) while leaving headroom for the prompt and the search call.
     """
     from PIL import Image
 
@@ -133,16 +133,33 @@ class _AnthropicBackend:
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        try:
-            resp = httpx.post(
-                "https://api.anthropic.com/v1/messages",
-                json=payload,
-                headers=headers,
-                timeout=settings.request_timeout,
-            )
-        except httpx.HTTPError as e:
-            raise VLMError(f"Anthropic request failed: {e}") from e
 
+        # Retry on 429 (rate limit), honoring Retry-After, with a couple of attempts.
+        resp = None
+        for attempt in range(3):
+            try:
+                resp = httpx.post(
+                    "https://api.anthropic.com/v1/messages",
+                    json=payload,
+                    headers=headers,
+                    timeout=settings.request_timeout,
+                )
+            except httpx.HTTPError as e:
+                raise VLMError(f"Anthropic request failed: {e}") from e
+            if resp.status_code == 429 and attempt < 2:
+                try:
+                    wait = float(resp.headers.get("retry-after", "20"))
+                except ValueError:
+                    wait = 20.0
+                time.sleep(min(max(wait, 5.0), 30.0))
+                continue
+            break
+
+        if resp.status_code == 429:
+            raise VLMError(
+                "Rate limit hit (Anthropic 30k input-tokens/minute). Wait a minute and try "
+                "again, or raise your plan's limit at console.anthropic.com/settings/limits."
+            )
         if resp.status_code != 200:
             raise VLMError(f"Anthropic returned HTTP {resp.status_code}: {resp.text[:500]}")
 

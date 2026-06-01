@@ -282,6 +282,11 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
         resp = _anthropic_post(payload, headers)
     except httpx.HTTPError as e:
         return SearchJudgment(error=f"Search request failed: {e}")
+    if resp.status_code == 429:
+        return SearchJudgment(
+            error="Rate limit hit during research (Anthropic 30k input-tokens/minute). "
+            "Wait a minute and retry, or raise your plan limit."
+        )
     if resp.status_code != 200:
         return SearchJudgment(error=f"Search API HTTP {resp.status_code}: {resp.text[:300]}")
 
