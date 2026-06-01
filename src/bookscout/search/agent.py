@@ -183,19 +183,36 @@ reasonable confidence), and what it is based on.
 Be CONCISE: a few short sentences of findings. Cite real sources; do not invent issue \
 points, values, or URLs. Do NOT output a JSON object — just brief prose findings."""
 
-_EXTRACT_SYSTEM = """Convert the research notes into ONE JSON object. Output ONLY the JSON, \
-starting with {. Keep "explanation" to ONE short sentence (<=200 chars). Use null when \
-unsure. "confidence" MUST be a decimal number 0..1 (HIGH=0.85, MEDIUM=0.6, LOW=0.3). \
-Schema:
-{
-  "title": string|null, "author": string|null, "publisher": string|null, "year": int|null,
-  "edition_guess": string|null, "printing_guess": string|null,
-  "is_first_edition": true|false|null, "confidence": number,
-  "value_low": int|null, "value_high": int|null, "value_currency": "USD",
-  "value_basis": string|null, "explanation": string,
-  "sources": [ {"title": string, "url": string} ]
+_EXTRACT_SYSTEM = """Convert the research notes into a call to the record_book_judgment tool. \
+Keep "explanation" to ONE short sentence (<=200 chars). Use null when the notes are unsure."""
+
+# Schema for the forced structured-output tool. The API validates the model's output
+# against this, so the result is guaranteed-shaped — no fragile text parsing.
+_JUDGMENT_TOOL = {
+    "name": "record_book_judgment",
+    "description": "Record the edition/printing identification and value estimate.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {"type": ["string", "null"]},
+            "author": {"type": ["string", "null"]},
+            "publisher": {"type": ["string", "null"]},
+            "year": {"type": ["integer", "null"]},
+            "edition_guess": {"type": ["string", "null"]},
+            "printing_guess": {"type": ["string", "null"]},
+            "is_first_edition": {"type": ["boolean", "null"]},
+            "confidence": {
+                "type": "number",
+                "description": "0..1. HIGH=0.85, MEDIUM=0.6, LOW=0.3.",
+            },
+            "value_low": {"type": ["integer", "null"], "description": "USD, no $ or commas"},
+            "value_high": {"type": ["integer", "null"], "description": "USD, no $ or commas"},
+            "value_basis": {"type": ["string", "null"]},
+            "explanation": {"type": "string", "description": "ONE short sentence."},
+        },
+        "required": ["confidence", "explanation"],
+    },
 }
-Do not include any field not in this schema. Keep the whole object compact."""
 
 
 def _anthropic_post(payload: dict, headers: dict):
@@ -210,11 +227,11 @@ def _anthropic_post(payload: dict, headers: dict):
 
 
 def _run_anthropic(user_prompt: str) -> SearchJudgment:
-    """Two-step: (1) research with web search in prose, (2) coerce to strict JSON.
+    """Two-step: (1) research with web search, (2) force a structured tool call.
 
-    Asking for tool use *and* strict JSON in one call is unreliable — the model answers in
-    prose and ignores the JSON instruction. Splitting the steps makes the final output
-    guaranteed-parseable (JSON prefill) while still grounding it in real web research.
+    Step 2 uses Anthropic's forced ``tool_choice`` so the model must return a JSON object
+    validated against ``_JUDGMENT_TOOL`` server-side — the result is guaranteed-shaped, so
+    it can never fall through to dumping the raw research prose.
     """
     import httpx
 
@@ -260,31 +277,35 @@ def _run_anthropic(user_prompt: str) -> SearchJudgment:
     if not research_text:
         return SearchJudgment(error="Search agent returned no usable findings.")
 
-    # --- Step 2: coerce the prose into strict JSON (no tools, JSON prefill) ---
+    # --- Step 2: forced structured output via a tool call ---
     extract_payload = {
         "model": settings.anthropic_search_model,
-        # Generous budget so the compact JSON object can't be truncated mid-string.
         "max_tokens": 1024,
         "system": _EXTRACT_SYSTEM,
-        "messages": [
-            {"role": "user", "content": f"Research notes:\n\n{research_text}"},
-            {"role": "assistant", "content": "{"},  # prefill forces a JSON object
-        ],
+        "tools": [_JUDGMENT_TOOL],
+        "tool_choice": {"type": "tool", "name": "record_book_judgment"},
+        "messages": [{"role": "user", "content": f"Research notes:\n\n{research_text}"}],
     }
     try:
         resp2 = _anthropic_post(extract_payload, headers)
+        if resp2.status_code != 200:
+            raise ValueError(f"HTTP {resp2.status_code}: {resp2.text[:200]}")
         body2 = resp2.json()
-        text2 = "{" + "".join(
-            b.get("text", "") for b in body2.get("content", []) if b.get("type") == "text"
+        tool_input = next(
+            (b.get("input", {}) for b in body2.get("content", []) if b.get("type") == "tool_use"),
+            None,
         )
-        data = parse_extraction_json(text2)
-        judgment = _judgment_from_json(data, research_text)
-    except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError):
-        # Coercion failed — summarize the prose (first ~2 sentences) rather than dumping it all.
+        if tool_input is None:
+            raise ValueError("no tool_use block in response")
+        judgment = _judgment_from_json(tool_input, research_text)
+    except (httpx.HTTPError, KeyError, ValueError) as e:
+        # Last-resort fallback: a short prose summary + a debug note (should be rare now).
         summary = " ".join(re.split(r"(?<=[.!?])\s+", research_text)[:2]).strip()
         if len(summary) > 400:
             summary = summary[:397].rstrip() + "…"
-        judgment = SearchJudgment(explanation=summary, raw_response=research_text)
+        judgment = SearchJudgment(
+            explanation=summary, raw_response=research_text, debug=f"structured step failed: {e}"
+        )
 
     if not judgment.sources and cited:
         judgment.sources = cited

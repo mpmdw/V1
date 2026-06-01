@@ -101,6 +101,8 @@ async def _identify(files: list[UploadFile]) -> JSONResponse:
     judgment = run_search(merged, spotted) if sufficient else None
 
     response = build_response(merged, spotted, sufficient, judgment)
+    response["images_analyzed"] = len(extractions)
+    response["images_uploaded"] = len(files)
     if errors:
         response.setdefault("caveats", []).append(
             f"{len(errors)} of {len(files)} image(s) could not be read."

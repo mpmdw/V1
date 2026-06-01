@@ -35,3 +35,4 @@ class SearchJudgment(BaseModel):
     sources: list[Source] = Field(default_factory=list)
     raw_response: str | None = None
     error: str | None = None
+    debug: str | None = None

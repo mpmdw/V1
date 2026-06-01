@@ -14,7 +14,14 @@
   .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 26px; text-align: center; }
   .drop input { display: block; margin: 10px auto 0; }
   #previews { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
-  #previews img { height: 84px; border-radius: 6px; border: 1px solid var(--line); }
+  .thumb { position: relative; }
+  .thumb img { height: 84px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+  .thumb .rm { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0;
+               border-radius: 50%; background: #c53030; color: #fff; font-size: 13px; line-height: 1;
+               border: 2px solid #fff; cursor: pointer; }
+  .hint { color: var(--muted); font-size: .82rem; margin: 4px 0 0; }
+  .count { color: var(--accent); font-size: .85rem; font-weight: 600; margin-top: 8px; min-height: 1em; }
+  .analyzed { color: var(--muted); font-size: .82rem; margin: 0 0 4px; }
   button { background: var(--accent); color: #fff; border: 0; border-radius: 8px;
            padding: 11px 18px; font-size: 1rem; cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
@@ -45,12 +52,14 @@
      It reports what it can see, then researches the edition and value.</p>
 
   <div class="drop">
-    <strong>Choose image(s)</strong>
+    <strong>Choose photo(s)</strong>
+    <div class="hint">You can add several — e.g. the title page, the copyright page, and the dust-jacket flap. Pick more than once to keep adding.</div>
     <input id="files" type="file" accept="image/*" multiple />
+    <div id="count" class="count"></div>
     <div id="previews"></div>
     <button id="go" disabled>Identify</button>
   </div>
-  <div id="spin" class="spin">Reading the page and researching… this can take 10–30s.</div>
+  <div id="spin" class="spin">Reading the page(s) and researching… this can take 10–30s.</div>
 
   <div id="result"></div>
 
@@ -60,20 +69,41 @@ const goEl = document.getElementById('go');
 const prev = document.getElementById('previews');
 const spin = document.getElementById('spin');
 const result = document.getElementById('result');
+const countEl = document.getElementById('count');
 
-filesEl.addEventListener('change', () => {
+// Accumulate files across multiple selections (a file <input> otherwise replaces them).
+let chosen = [];
+
+function refresh() {
   prev.innerHTML = '';
-  [...filesEl.files].forEach(f => {
+  chosen.forEach((f, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb';
     const img = document.createElement('img');
     img.src = URL.createObjectURL(f);
-    prev.appendChild(img);
+    const x = document.createElement('button');
+    x.className = 'rm'; x.textContent = '×'; x.title = 'Remove';
+    x.onclick = () => { chosen.splice(i, 1); refresh(); };
+    wrap.appendChild(img); wrap.appendChild(x);
+    prev.appendChild(wrap);
   });
-  goEl.disabled = filesEl.files.length === 0;
+  countEl.textContent = chosen.length
+    ? `${chosen.length} photo${chosen.length > 1 ? 's' : ''} ready` : '';
+  goEl.disabled = chosen.length === 0;
+  goEl.textContent = chosen.length > 1 ? `Identify (${chosen.length} photos)` : 'Identify';
+}
+
+filesEl.addEventListener('change', () => {
+  chosen = chosen.concat([...filesEl.files]);
+  filesEl.value = '';  // allow re-picking the same file / adding more
+  refresh();
 });
 
 goEl.addEventListener('click', async () => {
   const fd = new FormData();
-  [...filesEl.files].forEach(f => fd.append('files', f));
+  chosen.forEach(f => fd.append('files', f));
+  const n = chosen.length;
+  spin.textContent = `Reading ${n} photo${n>1?'s':''} and researching… this can take 10–30s.`;
   goEl.disabled = true; spin.style.display = 'block'; result.innerHTML = '';
   try {
     const r = await fetch('/api/identify', { method: 'POST', body: fd });
@@ -99,7 +129,7 @@ function esc(s){ return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<'
 
 function render(d) {
   if (!d.sufficient_evidence) {
-    result.innerHTML = `<div class="card"><div class="verdict amber">Not enough to go on</div>
+    result.innerHTML = `<div class="card">${analyzed(d)}<div class="verdict amber">Not enough to go on</div>
       <p>${esc(d.explanation)}</p>${suggestions(d)}${caveats(d)}</div>`;
     return;
   }
@@ -111,7 +141,7 @@ function render(d) {
   const title = id.title ? `${esc(id.title)}${id.author ? ' — ' + esc(id.author) : ''}` : 'Unidentified book';
   const conf = id.confidence ? ` <span class="sig">(${Math.round(id.confidence*100)}% confidence)</span>` : '';
 
-  let html = `<div class="card"><div class="verdict">${title}</div>
+  let html = `<div class="card">${analyzed(d)}<div class="verdict">${title}</div>
     <p class="verdict">${verdict}${conf}</p>`;
 
   if (d.value_estimate) {
@@ -152,6 +182,14 @@ function suggestions(d){
   if (!(d.suggestions||[]).length) return '';
   return `<div class="next"><strong>📷 To get a better answer, also photograph:</strong><ul>` +
     d.suggestions.map(s => `<li>${esc(s)}</li>`).join('') + `</ul></div>`;
+}
+
+function analyzed(d){
+  const n = d.images_analyzed, m = d.images_uploaded;
+  if (!n && !m) return '';
+  let t = `Analyzed ${n} photo${n===1?'':'s'}`;
+  if (m && m !== n) t += ` (${m-n} couldn't be read)`;
+  return `<p class="analyzed">${t}</p>`;
 }
 
 function rows(heading, pairs) {
