@@ -48,13 +48,30 @@ to return null edition/value when you cannot tell.
 
 
 def _build_user_prompt(extraction: BookExtraction, spotted: list[dict[str, Any]]) -> str:
+    from bookscout.web.spotting import has_edition_evidence
+
     fields = extraction.model_dump()
     lines = ["Extracted fields:"]
     for k, v in fields.items():
-        if k == "raw_text":
+        if k in ("raw_text", "image_types_seen"):
             continue
         if v not in (None, "", []):
             lines.append(f"  - {k}: {v}")
+
+    # Tell the agent exactly what evidence it has — so it doesn't over-claim from a cover.
+    seen = extraction.image_types_seen or ([extraction.image_type] if extraction.image_type else [])
+    lines.append(f"\nPhotos provided: {', '.join(seen) if seen else 'unknown'}.")
+    if has_edition_evidence(extraction):
+        lines.append("A copyright/limitation page IS present — you may assess edition/printing.")
+    else:
+        lines.append(
+            "NO copyright page or limitation page was provided — only the work can be "
+            "identified, NOT the specific edition/printing. Do NOT claim a first edition or "
+            "assert a printing. Set is_first_edition=null, keep confidence <= 0.4, and in the "
+            "explanation say the copyright page is needed to confirm the edition. You may still "
+            "note the likely work and a broad value context if helpful."
+        )
+
     if spotted:
         lines.append("\nDeterministic signals already computed:")
         for s in spotted:
@@ -64,7 +81,8 @@ def _build_user_prompt(extraction: BookExtraction, spotted: list[dict[str, Any]]
         lines.append("\nFull text read from the page(s):")
         lines.append(extraction.raw_text[:2000])
     lines.append(
-        "\nIdentify the edition/printing and (only if confident) its value. Return JSON only."
+        "\nIdentify what you can (respecting the evidence limits above) and, only if you have "
+        "copyright-page evidence and are confident, its value. Return JSON only."
     )
     return "\n".join(lines)
 

@@ -55,7 +55,12 @@ def _coerce(raw: dict[str, Any]) -> BookExtraction:
         m = re.search(r"\d", str(raw["number_line"]))
         if m:
             raw["number_line_first_digit"] = int(m.group())
-    return BookExtraction.model_validate(raw)
+    ext = BookExtraction.model_validate(raw)
+    # Seed image_types_seen from this single photo's classification so a lone extraction
+    # already carries its evidence type before any merge.
+    if ext.image_type and not ext.image_types_seen:
+        ext.image_types_seen = [ext.image_type]
+    return ext
 
 
 def extract(image_path: Path | str) -> ExtractionResult:

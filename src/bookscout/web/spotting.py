@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from bookscout.extraction.schemas import BookExtraction
+from bookscout.extraction.schemas import EDITION_EVIDENCE_TYPES, BookExtraction
 
 _SCALAR_FIELDS = [
     "title",
@@ -25,26 +25,51 @@ _SCALAR_FIELDS = [
     "number_line_first_digit",
     "copyright_year",
     "price",
+    "limitation_statement",
 ]
 
 
 def merge_extractions(extractions: list[BookExtraction]) -> BookExtraction:
-    """Merge several per-image extractions into one (first non-empty wins per field)."""
+    """Merge several per-image extractions into one (first non-empty wins per field).
+
+    Tracks the set of page types seen across all photos in ``image_types_seen`` so the verdict
+    knows what kind of evidence is actually present (a cover identifies the work; only a
+    copyright/limitation page establishes the edition).
+    """
     merged = BookExtraction()
     raw_texts: list[str] = []
     bce: list[str] = []
+    types_seen: list[str] = []
     for e in extractions:
         if e is None:
             continue
         for field in _SCALAR_FIELDS:
             if getattr(merged, field) in (None, "") and getattr(e, field) not in (None, ""):
                 setattr(merged, field, getattr(e, field))
+        # carry forward any types already accumulated (when merging a prior session seed)
+        for t in e.image_types_seen or ([e.image_type] if e.image_type else []):
+            if t and t not in types_seen:
+                types_seen.append(t)
         if e.raw_text:
             raw_texts.append(e.raw_text)
         bce.extend(e.bce_indicators or [])
+    merged.image_types_seen = types_seen
+    merged.image_type = types_seen[0] if types_seen else None
     merged.raw_text = "\n\n".join(raw_texts) or None
     merged.bce_indicators = list(dict.fromkeys(bce))
     return merged
+
+
+def has_edition_evidence(ext: BookExtraction) -> bool:
+    """True if any photo seen is a copyright/limitation page, OR edition fields were read.
+
+    These are the only grounds for asserting edition/printing. A cover + title alone is not
+    enough — it identifies the *work*, not the *edition*.
+    """
+    if set(ext.image_types_seen or []) & EDITION_EVIDENCE_TYPES:
+        return True
+    # Fall back to actual signals in case classification missed but the data is present.
+    return bool(ext.edition_statement or ext.number_line or ext.limitation_statement)
 
 
 def number_line_signal(
@@ -80,6 +105,14 @@ def spotted_elements(ext: BookExtraction) -> list[dict[str, Any]]:
     def add(element: str, value: Any, significance: str = "") -> None:
         spotted.append({"element": element, "value": value, "significance": significance})
 
+    if ext.image_types_seen:
+        pretty = ", ".join(t.replace("_", " ") for t in ext.image_types_seen)
+        note = (
+            "Includes a copyright/limitation page — edition can be assessed."
+            if has_edition_evidence(ext)
+            else "No copyright page yet — can identify the book but not confirm the edition."
+        )
+        add("Photos analyzed", pretty, note)
     if ext.title:
         add("Title", ext.title)
     if ext.author:
@@ -104,6 +137,12 @@ def spotted_elements(ext: BookExtraction) -> list[dict[str, Any]]:
             "Printed price",
             ext.price,
             "Helps date the issue / spot clipped or absent jacket prices.",
+        )
+    if ext.limitation_statement:
+        add(
+            "Limitation",
+            ext.limitation_statement,
+            "A numbered/signed limited issue — often the highest-value point.",
         )
     for ind in ext.bce_indicators or []:
         add("Book-club indicator", ind, "Typically means NOT a first edition.")

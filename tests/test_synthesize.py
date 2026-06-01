@@ -12,6 +12,68 @@ def test_insufficient_returns_no_value():
     assert resp["value_estimate"] is None
 
 
+def test_cover_only_caps_confidence_and_voids_edition():
+    # The British-first-from-a-cover case: model over-claims, code must rein it in.
+    ext = BookExtraction(
+        title="The Three-Body Problem",
+        author="Liu Cixin",
+        image_type="cover",
+        image_types_seen=["cover"],
+    )
+    over = SearchJudgment(
+        title="The Three-Body Problem",
+        is_first_edition=True,
+        confidence=0.65,
+        value_low=200,
+        value_high=900,
+        value_basis="listings",
+        explanation="Looks like the first edition.",
+    )
+    resp = build_response(ext, spotted_elements(ext), True, over)
+    assert resp["identification"]["is_first_edition"] is None  # edition claim voided
+    assert resp["identification"]["confidence"] <= 0.4  # confidence capped
+    assert resp["value_estimate"] is None  # no value from a cover
+    assert any("copyright page" in s.lower() for s in resp["suggestions"])
+    assert any("copyright page" in c.lower() for c in resp["caveats"])
+
+
+def test_copyright_page_present_allows_full_verdict():
+    ext = BookExtraction(
+        title="The Three-Body Problem",
+        publisher="Tor",
+        edition_statement="First U. S. Edition: November 2014",
+        number_line="0 9 8 7 6 5 4 3 2 1",
+        image_type="copyright_page",
+        image_types_seen=["cover", "copyright_page"],
+    )
+    j = SearchJudgment(
+        title="The Three-Body Problem",
+        is_first_edition=True,
+        confidence=0.92,
+        value_low=100,
+        value_high=400,
+        value_basis="listings",
+        explanation="true first/first",
+    )
+    resp = build_response(ext, spotted_elements(ext), True, j)
+    assert resp["identification"]["is_first_edition"] is True  # not gated
+    assert resp["identification"]["confidence"] == 0.92
+    assert resp["value_estimate"]["low"] == 100
+
+
+def test_limitation_page_counts_as_edition_evidence():
+    ext = BookExtraction(
+        title="Some Fine Press Book",
+        limitation_statement="No. 1 of 250",
+        image_type="limitation_page",
+        image_types_seen=["limitation_page"],
+    )
+    j = SearchJudgment(is_first_edition=True, confidence=0.8, explanation="signed limited")
+    resp = build_response(ext, spotted_elements(ext), True, j)
+    # A limitation page IS edition evidence, so the verdict is NOT gated away.
+    assert resp["identification"]["is_first_edition"] is True
+
+
 def test_high_confidence_includes_value():
     ext = BookExtraction(title="Dune", edition_statement="First Edition", number_line="1 2 3 4 5")
     j = SearchJudgment(
@@ -31,7 +93,11 @@ def test_high_confidence_includes_value():
 
 
 def test_low_confidence_withholds_value():
-    ext = BookExtraction(title="Dune")
+    # Has edition evidence (a copyright page) but the agent was only 20% sure -> value withheld.
+    ext = BookExtraction(
+        title="Dune", edition_statement="First Edition",
+        image_type="copyright_page", image_types_seen=["copyright_page"],
+    )
     j = SearchJudgment(confidence=0.2, value_low=1000, value_high=5000)
     resp = build_response(ext, spotted_elements(ext), True, j)
     assert resp["value_estimate"] is None

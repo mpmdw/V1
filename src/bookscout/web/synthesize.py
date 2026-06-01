@@ -7,22 +7,32 @@ from typing import Any
 from bookscout.config import settings
 from bookscout.extraction.schemas import BookExtraction
 from bookscout.search.schemas import SearchJudgment
-from bookscout.web.spotting import number_line_signal
+from bookscout.web.spotting import has_edition_evidence, number_line_signal
+
+# Max confidence allowed for an identification made without copyright-page evidence
+# (a cover identifies the work, not the edition).
+_COVER_CONFIDENCE_CAP = 0.4
 
 
 def _photo_suggestions(ext: BookExtraction) -> list[str]:
     """Targeted 'photograph this next' guidance based on what's missing from the extraction."""
     tips: list[str] = []
+    # The copyright page is the single most important missing piece — lead with it.
+    if not has_edition_evidence(ext):
+        tips.append(
+            "The COPYRIGHT PAGE (back of the title page) — this is what confirms the edition: "
+            "the 'First Edition' line, the number line, and the publisher imprint."
+        )
+        tips.append(
+            "Any LIMITATION page (e.g. 'No. 1 of 250' or a signed/limited statement) — this "
+            "strongly affects identity and value."
+        )
     if not ext.title or not ext.author:
         tips.append("The title page (the page with the full title and author).")
-    if not ext.publisher or not ext.year:
+    if not ext.edition_statement and not ext.number_line and has_edition_evidence(ext):
         tips.append(
-            "The copyright page (back of the title page) — it lists the publisher and year."
-        )
-    if not ext.edition_statement and not ext.number_line:
-        tips.append(
-            "A close, well-lit shot of the copyright page showing any 'First Edition' line "
-            "and the number line (the row of digits like '1 2 3 4 5 6 7 8 9')."
+            "A closer, well-lit shot of the copyright page showing the 'First Edition' line "
+            "and number line (the row of digits like '1 2 3 4 5 6 7 8 9')."
         )
     if not ext.price:
         tips.append(
@@ -104,6 +114,28 @@ def build_response(
 
     resp["explanation"] = judgment.explanation
     resp["sources"] = [s.model_dump() for s in judgment.sources]
+
+    # --- Evidence gating (belt-and-suspenders) ---
+    # Without a copyright/limitation page we can identify the WORK but not the EDITION. Enforce
+    # this in code regardless of what the model returned: void any first-edition claim and cap
+    # confidence, so a cover-only upload can't read as a confident edition verdict.
+    if not has_edition_evidence(ext):
+        ident["is_first_edition"] = None
+        ident["edition_guess"] = None
+        ident["printing_guess"] = None
+        ident["confidence"] = min(ident["confidence"] or 0.0, _COVER_CONFIDENCE_CAP)
+        resp["value_estimate"] = None
+        resp["caveats"].append(
+            "No copyright page seen — the book is identified, but the edition/printing and "
+            "value can't be confirmed from this alone."
+        )
+        resp["explanation"] = (
+            (judgment.explanation or "").strip()
+            + " Add a photo of the copyright page (and any limitation page) to confirm the "
+            "edition."
+        ).strip()
+        resp["suggestions"] = _photo_suggestions(ext)
+        return resp
 
     if (
         judgment.confidence >= settings.value_confidence_threshold
