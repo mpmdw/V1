@@ -37,6 +37,25 @@ def history() -> JSONResponse:
 
 @app.post("/api/identify")
 async def identify(files: list[UploadFile] = File(...)) -> JSONResponse:
+    # Whatever happens, return JSON — never a plain-text 500 the browser can't parse.
+    try:
+        return await _identify(files)
+    except Exception as e:  # pragma: no cover - last-resort guard
+        return JSONResponse(
+            {
+                "sufficient_evidence": False,
+                "spotted_elements": [],
+                "identification": {},
+                "value_estimate": None,
+                "explanation": "Something went wrong while processing the upload.",
+                "sources": [],
+                "caveats": [f"Server error: {type(e).__name__}: {e}"],
+            },
+            status_code=200,
+        )
+
+
+async def _identify(files: list[UploadFile]) -> JSONResponse:
     extractions = []
     errors: list[str] = []
 

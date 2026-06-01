@@ -70,9 +70,19 @@ goEl.addEventListener('click', async () => {
   goEl.disabled = true; spin.style.display = 'block'; result.innerHTML = '';
   try {
     const r = await fetch('/api/identify', { method: 'POST', body: fd });
-    render(await r.json());
+    const text = await r.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      result.innerHTML = `<div class="card"><div class="verdict red">Server error (${r.status})</div>
+        <p class="sig">${esc(text.slice(0, 400)) || 'No response body.'}</p></div>`;
+      return;
+    }
+    render(data);
   } catch (e) {
-    result.innerHTML = `<div class="card red">Request failed: ${e}</div>`;
+    result.innerHTML = `<div class="card"><div class="verdict red">Request failed</div>
+      <p class="sig">${esc(String(e))}</p></div>`;
   } finally {
     spin.style.display = 'none'; goEl.disabled = false;
   }

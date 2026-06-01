@@ -19,6 +19,14 @@ from pydantic import BaseModel
 
 from bookscout.config import settings
 
+# Enable HEIC/HEIF decoding (iPhone photos) if pillow-heif is installed.
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except Exception:  # pragma: no cover - optional dependency
+    pass
+
 
 class InferenceResult(BaseModel):
     """Result of a VLM inference call."""

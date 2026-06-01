@@ -88,3 +88,11 @@ def extract(image_path: Path | str) -> ExtractionResult:
             raw_response=raw_response,
             extraction_time_ms=elapsed,
         )
+    except Exception as e:  # e.g. an undecodable image — never let one file crash the request
+        elapsed = (time.perf_counter() - start) * 1000
+        return ExtractionResult(
+            success=False,
+            error=f"Could not process image: {e}",
+            raw_response=raw_response,
+            extraction_time_ms=elapsed,
+        )
