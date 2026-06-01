@@ -6,12 +6,15 @@ from pathlib import Path
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_ROOT = Path(__file__).parent.parent.parent
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables.
 
     Most settings use the ``BOOKSCOUT_`` prefix (e.g. ``BOOKSCOUT_MODEL_ID``).
-    The OpenRouter API key is also read from the conventional ``OPENROUTER_API_KEY``.
+    API keys are also read from their conventional names (``OPENROUTER_API_KEY``,
+    ``ANTHROPIC_API_KEY``).
     """
 
     model_config = SettingsConfigDict(
@@ -21,26 +24,37 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Paths (config.py is at src/bookscout/config.py, so 3 parents = project root)
-    project_root: Path = Path(__file__).parent.parent.parent
-    data_dir: Path = Path(__file__).parent.parent.parent / "data"
-    logs_dir: Path = Path(__file__).parent.parent.parent / "logs"
+    # Paths
+    project_root: Path = _ROOT
+    data_dir: Path = _ROOT / "data"
+    logs_dir: Path = _ROOT / "logs"
+    db_path: Path = _ROOT / "bookscout.db"
 
-    # --- Model backend selection ---
-    # "openrouter" (default, hosted API), "transformers" (local), or "mlx" (local Apple Silicon)
-    backend: str = "openrouter"
+    # --- Vision model backend (image -> structured fields) ---
+    backend: str = "openrouter"  # "openrouter" | "transformers" | "mlx"
     model_id: str = "qwen/qwen3-vl-8b-instruct"
     device: str = "auto"  # used by local backends only
     torch_dtype: str = "auto"  # used by the transformers backend only
 
-    # --- OpenRouter settings (used when backend == "openrouter") ---
+    # --- OpenRouter settings ---
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_api_key: str | None = Field(
         default=None,
-        # accept BOOKSCOUT_OPENROUTER_API_KEY or the conventional OPENROUTER_API_KEY
         validation_alias=AliasChoices("BOOKSCOUT_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
     )
     request_timeout: float = 120.0
+
+    # --- Search agent (edition/value judgment via web search) ---
+    search_provider: str = "openrouter"  # "openrouter" (uses :online) | "anthropic"
+    # OpenRouter slug for the reasoning model; web search is enabled by appending ":online".
+    search_model: str = "anthropic/claude-3.5-sonnet"
+    anthropic_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BOOKSCOUT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+    )
+    anthropic_search_model: str = "claude-sonnet-4-6"
+    search_max_tokens: int = 1500
+    value_confidence_threshold: float = 0.5  # withhold value below this confidence
 
     # --- Inference settings ---
     max_new_tokens: int = 2048
@@ -48,10 +62,14 @@ class Settings(BaseSettings):
     top_p: float = 0.9
     do_sample: bool = True
 
-    # --- Matching settings ---
+    # --- Matching settings (CLI/offline path) ---
     match_threshold: float = 0.70
     title_weight: float = 0.60
     author_weight: float = 0.40
+
+    # --- Web server ---
+    web_host: str = "127.0.0.1"
+    web_port: int = 8000
 
     @property
     def books_path(self) -> Path:

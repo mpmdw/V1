@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BookScout — Beta</title>
+<style>
+  :root { --fg:#1a1a1a; --muted:#666; --line:#e2e2e2; --accent:#2b6cb0; --green:#2f855a; --red:#c53030; --amber:#b7791f; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, system-ui, sans-serif; color: var(--fg); max-width: 760px;
+         margin: 0 auto; padding: 24px 18px 80px; line-height: 1.5; }
+  h1 { margin: 0 0 2px; font-size: 1.5rem; }
+  .sub { color: var(--muted); margin: 0 0 22px; font-size: .92rem; }
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 26px; text-align: center; }
+  .drop input { display: block; margin: 10px auto 0; }
+  #previews { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+  #previews img { height: 84px; border-radius: 6px; border: 1px solid var(--line); }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+           padding: 11px 18px; font-size: 1rem; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-top: 22px; }
+  .verdict { font-size: 1.15rem; font-weight: 600; }
+  .green { color: var(--green); } .red { color: var(--red); } .amber { color: var(--amber); }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: .92rem; }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.k { color: var(--muted); width: 36%; }
+  .sig { color: var(--muted); font-size: .85rem; }
+  .val { font-size: 1.25rem; font-weight: 700; color: var(--green); }
+  ul { margin: 6px 0; padding-left: 20px; }
+  a { color: var(--accent); }
+  .caveat { color: var(--amber); font-size: .9rem; }
+  .spin { display:none; margin-top:14px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <h1>BookScout <span style="color:var(--muted);font-weight:400;font-size:1rem;">beta</span></h1>
+  <p class="sub">Upload one or more photos of a book — ideally its copyright page (back of the title page).
+     It reports what it can see, then researches the edition and value.</p>
+
+  <div class="drop">
+    <strong>Choose image(s)</strong>
+    <input id="files" type="file" accept="image/*" multiple />
+    <div id="previews"></div>
+    <button id="go" disabled>Identify</button>
+  </div>
+  <div id="spin" class="spin">Reading the page and researching… this can take 10–30s.</div>
+
+  <div id="result"></div>
+
+<script>
+const filesEl = document.getElementById('files');
+const goEl = document.getElementById('go');
+const prev = document.getElementById('previews');
+const spin = document.getElementById('spin');
+const result = document.getElementById('result');
+
+filesEl.addEventListener('change', () => {
+  prev.innerHTML = '';
+  [...filesEl.files].forEach(f => {
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(f);
+    prev.appendChild(img);
+  });
+  goEl.disabled = filesEl.files.length === 0;
+});
+
+goEl.addEventListener('click', async () => {
+  const fd = new FormData();
+  [...filesEl.files].forEach(f => fd.append('files', f));
+  goEl.disabled = true; spin.style.display = 'block'; result.innerHTML = '';
+  try {
+    const r = await fetch('/api/identify', { method: 'POST', body: fd });
+    render(await r.json());
+  } catch (e) {
+    result.innerHTML = `<div class="card red">Request failed: ${e}</div>`;
+  } finally {
+    spin.style.display = 'none'; goEl.disabled = false;
+  }
+});
+
+function esc(s){ return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+function render(d) {
+  if (!d.sufficient_evidence) {
+    result.innerHTML = `<div class="card"><div class="verdict amber">Not enough to go on</div>
+      <p>${esc(d.explanation)}</p>${caveats(d)}</div>`;
+    return;
+  }
+  const id = d.identification || {};
+  let verdict = '<span class="amber">Inconclusive</span>';
+  if (id.is_first_edition === true) verdict = '<span class="green">Likely a first edition ✓</span>';
+  else if (id.is_first_edition === false) verdict = '<span class="red">Not a first edition ✗</span>';
+
+  const title = id.title ? `${esc(id.title)}${id.author ? ' — ' + esc(id.author) : ''}` : 'Unidentified book';
+  const conf = id.confidence ? ` <span class="sig">(${Math.round(id.confidence*100)}% confidence)</span>` : '';
+
+  let html = `<div class="card"><div class="verdict">${title}</div>
+    <p class="verdict">${verdict}${conf}</p>`;
+
+  if (d.value_estimate) {
+    const v = d.value_estimate;
+    html += `<p class="val">$${Number(v.low).toLocaleString()} – $${Number(v.high).toLocaleString()}</p>`;
+    if (v.basis) html += `<p class="sig">${esc(v.basis)}</p>`;
+  }
+
+  html += rows('What it sees', (d.spotted_elements||[]).map(s =>
+    [s.element, `${esc(s.value)}${s.significance ? `<div class="sig">${esc(s.significance)}</div>` : ''}`]));
+
+  if (id.edition_guess || id.printing_guess) {
+    html += rows('Edition', [
+      id.edition_guess ? ['Edition', esc(id.edition_guess)] : null,
+      id.printing_guess ? ['Printing', esc(id.printing_guess)] : null,
+    ].filter(Boolean));
+  }
+
+  if (d.explanation) html += `<p>${esc(d.explanation)}</p>`;
+
+  if ((d.sources||[]).length) {
+    html += `<strong>Sources</strong><ul>` + d.sources.map(s =>
+      `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') + `</ul>`;
+  }
+  html += caveats(d) + `</div>`;
+  result.innerHTML = html;
+}
+
+function rows(heading, pairs) {
+  if (!pairs.length) return '';
+  return `<strong>${heading}</strong><table>` +
+    pairs.map(([k,v]) => `<tr><td class="k">${esc(k)}</td><td>${v}</td></tr>`).join('') + `</table>`;
+}
+function caveats(d){
+  if (!(d.caveats||[]).length) return '';
+  return `<ul>` + d.caveats.map(c => `<li class="caveat">${esc(c)}</li>`).join('') + `</ul>`;
+}
+</script>
+</body>
+</html>

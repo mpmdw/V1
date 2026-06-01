@@ -40,8 +40,12 @@ logs/
 *.log
 .env
 
-# Test images (may contain copyrighted material)
+# Local database (text store)
+*.db
+
+# Uploaded / test images (may contain copyrighted material)
 data/test_images/
+data/uploads/
 
 # Model weights (too large for git)
 /models/
