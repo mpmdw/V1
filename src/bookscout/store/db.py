@@ -30,17 +30,68 @@ CREATE TABLE IF NOT EXISTS submissions (
 );
 """
 
+# A session accumulates the merged extraction across several uploads for one book, so
+# follow-up photos refine the same verdict instead of starting over.
+_SESSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id      TEXT PRIMARY KEY,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    n_images        INTEGER NOT NULL,
+    extraction_json TEXT
+);
+"""
+
 
 def _path(db_path: Path | None) -> Path:
     return db_path or settings.db_path
 
 
 def init_db(db_path: Path | None = None) -> None:
-    """Create the submissions table if it does not exist."""
+    """Create the submissions + sessions tables if they do not exist."""
     p = _path(db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(p) as conn:
         conn.execute(_SCHEMA)
+        conn.execute(_SESSION_SCHEMA)
+
+
+def get_session(session_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Return {'n_images', 'extraction'} for a session, or None if unknown."""
+    if not session_id:
+        return None
+    p = _path(db_path)
+    init_db(p)
+    with sqlite3.connect(p) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT n_images, extraction_json FROM sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+    if not row:
+        return None
+    return {"n_images": row["n_images"], "extraction": json.loads(row["extraction_json"] or "{}")}
+
+
+def save_session(
+    session_id: str, extraction: dict[str, Any], n_images: int, db_path: Path | None = None
+) -> None:
+    """Upsert the running merged extraction for a session."""
+    p = _path(db_path)
+    init_db(p)
+    now = datetime.now(UTC).isoformat()
+    with sqlite3.connect(p) as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (session_id, created_at, updated_at, n_images, extraction_json)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                updated_at = excluded.updated_at,
+                n_images = excluded.n_images,
+                extraction_json = excluded.extraction_json
+            """,
+            (session_id, now, now, n_images, json.dumps(extraction)),
+        )
 
 
 def save_submission(

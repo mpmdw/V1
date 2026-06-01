@@ -41,6 +41,11 @@
   .next strong { color: var(--accent); }
   .next ul { margin: 6px 0 0; }
   .explain { background:#fafafa; border-left:3px solid var(--line); padding:8px 12px; border-radius:4px; }
+  .session { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); display:flex;
+             flex-wrap:wrap; gap:8px; align-items:center; font-size:.9rem; }
+  .session span { flex:1 1 100%; color:var(--muted); margin-bottom:2px; }
+  .session button { padding:8px 14px; font-size:.9rem; }
+  .session .ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
   .sources { margin-top: 12px; }
   .sources summary { cursor: pointer; font-weight: 600; color: var(--accent); }
   .sources ul { margin: 8px 0 0; }
@@ -73,6 +78,8 @@ const countEl = document.getElementById('count');
 
 // Accumulate files across multiple selections (a file <input> otherwise replaces them).
 let chosen = [];
+// Current book session: follow-up photos refine the same verdict instead of starting over.
+let sessionId = null;
 
 function refresh() {
   prev.innerHTML = '';
@@ -90,7 +97,8 @@ function refresh() {
   countEl.textContent = chosen.length
     ? `${chosen.length} photo${chosen.length > 1 ? 's' : ''} ready` : '';
   goEl.disabled = chosen.length === 0;
-  goEl.textContent = chosen.length > 1 ? `Identify (${chosen.length} photos)` : 'Identify';
+  const verb = sessionId ? 'Add' : 'Identify';
+  goEl.textContent = chosen.length > 1 ? `${verb} (${chosen.length} photos)` : verb;
 }
 
 filesEl.addEventListener('change', () => {
@@ -102,8 +110,10 @@ filesEl.addEventListener('change', () => {
 goEl.addEventListener('click', async () => {
   const fd = new FormData();
   chosen.forEach(f => fd.append('files', f));
+  if (sessionId) fd.append('session_id', sessionId);
   const n = chosen.length;
-  spin.textContent = `Reading ${n} photo${n>1?'s':''} and researching… this can take 10–30s.`;
+  const what = sessionId ? 'Adding' : 'Reading';
+  spin.textContent = `${what} ${n} photo${n>1?'s':''} and researching… this can take 10–30s.`;
   goEl.disabled = true; spin.style.display = 'block'; result.innerHTML = '';
   try {
     const r = await fetch('/api/identify', { method: 'POST', body: fd });
@@ -116,6 +126,9 @@ goEl.addEventListener('click', async () => {
         <p class="sig">${esc(text.slice(0, 400)) || 'No response body.'}</p></div>`;
       return;
     }
+    if (data.session_id) sessionId = data.session_id;
+    chosen = [];            // tray clears; further photos ADD to this book's session
+    refresh();
     render(data);
   } catch (e) {
     result.innerHTML = `<div class="card"><div class="verdict red">Request failed</div>
@@ -130,7 +143,7 @@ function esc(s){ return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<'
 function render(d) {
   if (!d.sufficient_evidence) {
     result.innerHTML = `<div class="card">${analyzed(d)}<div class="verdict amber">Not enough to go on</div>
-      <p>${esc(d.explanation)}</p>${suggestions(d)}${caveats(d)}</div>`;
+      <p>${esc(d.explanation)}</p>${suggestions(d)}${caveats(d)}${sessionFooter(d)}</div>`;
     return;
   }
   const id = d.identification || {};
@@ -174,7 +187,7 @@ function render(d) {
       uniq.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') +
       `</ul></details>`;
   }
-  html += suggestions(d) + caveats(d) + `</div>`;
+  html += suggestions(d) + caveats(d) + sessionFooter(d) + `</div>`;
   result.innerHTML = html;
 }
 
@@ -182,6 +195,26 @@ function suggestions(d){
   if (!(d.suggestions||[]).length) return '';
   return `<div class="next"><strong>📷 To get a better answer, also photograph:</strong><ul>` +
     d.suggestions.map(s => `<li>${esc(s)}</li>`).join('') + `</ul></div>`;
+}
+
+// Footer letting the user add more photos to the SAME book (refines the verdict) or reset.
+function sessionFooter(d){
+  if (!d.session_id) return '';
+  const inconclusive = !d.sufficient_evidence
+    || d.identification?.is_first_edition === null
+    || d.identification?.is_first_edition === undefined;
+  const lead = inconclusive
+    ? 'Add another photo (e.g. the copyright page) and this verdict will update.'
+    : 'Add more photos to refine this verdict.';
+  return `<div class="session"><span>${lead}</span>
+    <button onclick="document.getElementById('files').click()">+ Add more photos</button>
+    <button class="ghost" onclick="startOver()">Start a new book</button></div>`;
+}
+
+function startOver(){
+  sessionId = null; chosen = []; refresh();
+  result.innerHTML = '';
+  document.getElementById('files').scrollIntoView({behavior:'smooth', block:'center'});
 }
 
 function analyzed(d){

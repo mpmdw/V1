@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import os
 import tempfile
+import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from bookscout.extraction import extract
+from bookscout.extraction.schemas import BookExtraction
 from bookscout.search import run_search
-from bookscout.store import init_db, list_submissions, save_submission
+from bookscout.store import (
+    get_session,
+    init_db,
+    list_submissions,
+    save_session,
+    save_submission,
+)
 from bookscout.web.spotting import is_sufficient, merge_extractions, spotted_elements
 from bookscout.web.synthesize import build_response
 
@@ -36,10 +44,13 @@ def history() -> JSONResponse:
 
 
 @app.post("/api/identify")
-async def identify(files: list[UploadFile] = File(...)) -> JSONResponse:
+async def identify(
+    files: list[UploadFile] = File(...),
+    session_id: str = Form(default=""),
+) -> JSONResponse:
     # Whatever happens, return JSON — never a plain-text 500 the browser can't parse.
     try:
-        return await _identify(files)
+        return await _identify(files, session_id)
     except Exception as e:  # pragma: no cover - last-resort guard
         return JSONResponse(
             {
@@ -55,8 +66,16 @@ async def identify(files: list[UploadFile] = File(...)) -> JSONResponse:
         )
 
 
-async def _identify(files: list[UploadFile]) -> JSONResponse:
-    extractions = []
+async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
+    # Continue an existing session if one was passed, otherwise start a new one. Photos in a
+    # session accumulate, so a follow-up shot (e.g. the copyright page) refines the verdict.
+    prior = get_session(session_id) if session_id else None
+    if not session_id:
+        session_id = uuid.uuid4().hex[:12]
+    prior_n = prior["n_images"] if prior else 0
+    seed = BookExtraction.model_validate(prior["extraction"]) if prior else None
+
+    extractions: list[BookExtraction] = []
     errors: list[str] = []
 
     for f in files:
@@ -76,8 +95,12 @@ async def _identify(files: list[UploadFile]) -> JSONResponse:
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
-    if not extractions:
+    new_count = len(extractions)
+    total_images = prior_n + new_count
+
+    if not extractions and seed is None:
         payload = {
+            "session_id": session_id,
             "sufficient_evidence": False,
             "spotted_elements": [],
             "identification": {},
@@ -94,22 +117,34 @@ async def _identify(files: list[UploadFile]) -> JSONResponse:
         }
         return JSONResponse(payload)
 
-    merged = merge_extractions(extractions)
+    # Merge the running session extraction (seed) with any new photos.
+    to_merge = ([seed] if seed is not None else []) + extractions
+    merged = merge_extractions(to_merge)
     spotted = spotted_elements(merged)
     sufficient = is_sufficient(merged)
+
+    # Persist the running merged state so the next photo builds on it.
+    try:
+        save_session(session_id, merged.model_dump(), total_images)
+    except Exception:  # pragma: no cover - best effort
+        pass
 
     judgment = run_search(merged, spotted) if sufficient else None
 
     response = build_response(merged, spotted, sufficient, judgment)
-    response["images_analyzed"] = len(extractions)
-    response["images_uploaded"] = len(files)
+    response["session_id"] = session_id
+    response["images_analyzed"] = total_images
+    response["images_uploaded"] = total_images
+    response["images_added"] = new_count
+    response["is_followup"] = prior is not None
     if errors:
-        response.setdefault("caveats", []).append(
-            f"{len(errors)} of {len(files)} image(s) could not be read."
-        )
+        response.setdefault("caveats", []).append(f"{len(errors)} new image(s) could not be read.")
+    if prior is not None:
+        note = f"Updated with {new_count} more photo(s) — {total_images} total for this book."
+        response["explanation"] = (note + " " + (response.get("explanation") or "")).strip()
 
     try:
-        response["id"] = save_submission(response, merged.model_dump(), spotted, len(files))
+        response["id"] = save_submission(response, merged.model_dump(), spotted, total_images)
     except Exception as e:  # pragma: no cover - persistence is best-effort
         response.setdefault("caveats", []).append(f"(Not saved: {e})")
 
