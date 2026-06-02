@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     logs_dir: Path = _ROOT / "logs"
     db_path: Path = _ROOT / "bookscout.db"
 
+    # --- Image storage (durable photo corpus for the knowledge DB / future local model) ---
+    store_images: bool = True  # BOOKSCOUT_STORE_IMAGES=0 to disable
+    image_dir: Path = _ROOT / "data" / "images"
+
     # --- Vision model backend (image -> structured fields) ---
     # "anthropic" (default; one key for everything) | "openrouter" | "transformers" | "mlx"
     backend: str = "anthropic"

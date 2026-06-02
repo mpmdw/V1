@@ -46,6 +46,7 @@ logs/
 # Uploaded / test images (may contain copyrighted material)
 data/test_images/
 data/uploads/
+data/images/
 
 # Model weights (too large for git)
 /models/
