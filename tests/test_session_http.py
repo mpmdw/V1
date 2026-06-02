@@ -48,7 +48,11 @@ def test_cover_then_copyright_page_amends_verdict(tmp_path, monkeypatch):
         return SearchJudgment(is_first_edition=None, confidence=0.2, explanation="just a cover")
 
     monkeypatch.setattr(appmod, "extract", fake_extract)
-    monkeypatch.setattr(appmod, "run_search", fake_search)
+    # The judgment now flows through resolve() -> provider.judge() -> run_search; patch the
+    # provider's reference (its alias) so the fake is what actually runs.
+    import bookscout.models.provider as provider_mod
+
+    monkeypatch.setattr(provider_mod, "_run_search", fake_search)
 
     client = TestClient(appmod.app)
 

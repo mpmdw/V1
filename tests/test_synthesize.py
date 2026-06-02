@@ -95,8 +95,10 @@ def test_high_confidence_includes_value():
 def test_low_confidence_withholds_value():
     # Has edition evidence (a copyright page) but the agent was only 20% sure -> value withheld.
     ext = BookExtraction(
-        title="Dune", edition_statement="First Edition",
-        image_type="copyright_page", image_types_seen=["copyright_page"],
+        title="Dune",
+        edition_statement="First Edition",
+        image_type="copyright_page",
+        image_types_seen=["copyright_page"],
     )
     j = SearchJudgment(confidence=0.2, value_low=1000, value_high=5000)
     resp = build_response(ext, spotted_elements(ext), True, j)

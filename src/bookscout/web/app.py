@@ -12,7 +12,6 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from bookscout.extraction import extract
 from bookscout.extraction.schemas import BookExtraction
-from bookscout.search import run_search
 from bookscout.store import (
     get_session,
     init_db,
@@ -20,6 +19,7 @@ from bookscout.store import (
     save_session,
     save_submission,
 )
+from bookscout.web.resolve import resolve
 from bookscout.web.spotting import is_sufficient, merge_extractions, spotted_elements
 from bookscout.web.synthesize import build_response
 
@@ -129,10 +129,14 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
     except Exception:  # pragma: no cover - best effort
         pass
 
-    judgment = run_search(merged, spotted) if sufficient else None
+    # Resolve cheapest-first (knowledge -> rules -> online). Today only the online path
+    # answers, so this is byte-identical to calling run_search directly; resolution_path is
+    # stashed for PR-3b's analysis_log.
+    judgment, resolution_path = resolve(merged, spotted) if sufficient else (None, "none")
 
     response = build_response(merged, spotted, sufficient, judgment)
     response["session_id"] = session_id
+    response["resolution_path"] = resolution_path  # which path answered (PR-3b analysis_log)
     response["images_analyzed"] = total_images
     response["images_uploaded"] = total_images
     response["images_added"] = new_count
