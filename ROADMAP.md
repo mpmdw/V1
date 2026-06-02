@@ -347,8 +347,8 @@ launches uvicorn.)
 |----|------|--------|
 | 1 | Evidence gating + `image_type` | ✅ done (`df8ba87`) |
 | 2 | Model capability layer + `resolve()` seam | ✅ done |
-| 3a | Content-addressed image store + `images` table | next |
-| 3b | Per-image provenance + `analysis_log` | then |
+| 3a | Content-addressed image store + `images` table | ✅ done |
+| 3b | Per-image provenance + `analysis_log` | next |
 | 4 | Knowledge DB: capture + resolve-before-search | then |
 | 5 | Feedback loop + history UI | then |
 | 6 | Local-first provider | future |

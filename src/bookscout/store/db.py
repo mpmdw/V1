@@ -43,17 +43,35 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 
+# One row per stored image, content-addressed by sha256 and linked to its submission/session.
+_IMAGES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS images (
+    sha256        TEXT PRIMARY KEY,
+    stored_path   TEXT NOT NULL,
+    mime          TEXT,
+    width         INTEGER,
+    height        INTEGER,
+    bytes         INTEGER,
+    submission_id INTEGER,
+    session_id    TEXT,
+    image_type    TEXT,
+    created_at    TEXT NOT NULL
+);
+"""
+
+
 def _path(db_path: Path | None) -> Path:
     return db_path or settings.db_path
 
 
 def init_db(db_path: Path | None = None) -> None:
-    """Create the submissions + sessions tables if they do not exist."""
+    """Create the submissions + sessions + images tables if they do not exist."""
     p = _path(db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(p) as conn:
         conn.execute(_SCHEMA)
         conn.execute(_SESSION_SCHEMA)
+        conn.execute(_IMAGES_SCHEMA)
 
 
 def get_session(session_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
@@ -138,6 +156,65 @@ def list_submissions(limit: int = 20, db_path: Path | None = None) -> list[dict[
             """
             SELECT id, created_at, n_images, sufficient, title, value_low, value_high
             FROM submissions ORDER BY id DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def save_image(
+    record: Any,
+    submission_id: int | None = None,
+    session_id: str | None = None,
+    db_path: Path | None = None,
+) -> str:
+    """Upsert one image row (content-addressed by sha256); return its sha256.
+
+    ``record`` is an :class:`bookscout.store.images.ImageRecord` (duck-typed to avoid a circular
+    import). Re-storing the same image updates its submission/session links rather than
+    duplicating the row.
+    """
+    p = _path(db_path)
+    init_db(p)
+    with sqlite3.connect(p) as conn:
+        conn.execute(
+            """
+            INSERT INTO images
+                (sha256, stored_path, mime, width, height, bytes,
+                 submission_id, session_id, image_type, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sha256) DO UPDATE SET
+                submission_id = COALESCE(excluded.submission_id, images.submission_id),
+                session_id = COALESCE(excluded.session_id, images.session_id),
+                image_type = COALESCE(excluded.image_type, images.image_type)
+            """,
+            (
+                record.sha256,
+                record.stored_path,
+                record.mime,
+                record.width,
+                record.height,
+                record.bytes,
+                submission_id,
+                session_id,
+                record.image_type,
+                datetime.now(UTC).isoformat(),
+            ),
+        )
+        return str(record.sha256)
+
+
+def list_images(limit: int = 50, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Return recent image rows (most recent first)."""
+    p = _path(db_path)
+    init_db(p)
+    with sqlite3.connect(p) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT sha256, stored_path, mime, width, height, bytes,
+                   submission_id, session_id, image_type, created_at
+            FROM images ORDER BY created_at DESC LIMIT ?
             """,
             (limit,),
         ).fetchall()

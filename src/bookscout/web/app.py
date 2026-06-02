@@ -16,8 +16,10 @@ from bookscout.store import (
     get_session,
     init_db,
     list_submissions,
+    save_image,
     save_session,
     save_submission,
+    store_image,
 )
 from bookscout.web.resolve import resolve
 from bookscout.web.spotting import is_sufficient, merge_extractions, spotted_elements
@@ -77,6 +79,7 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
 
     extractions: list[BookExtraction] = []
     errors: list[str] = []
+    image_records = []  # (ImageRecord) for successfully-read photos, linked after save
 
     for f in files:
         data = await f.read()
@@ -89,6 +92,13 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
             result = extract(tmp_path)
             if result.success and result.extraction is not None:
                 extractions.append(result.extraction)
+                # Persist the photo bytes (content-addressed; no-op if storage disabled).
+                try:
+                    rec = store_image(data, suffix, result.extraction.image_type)
+                    if rec is not None:
+                        image_records.append(rec)
+                except Exception:  # pragma: no cover - storage is best-effort
+                    pass
             else:
                 errors.append(result.error or "extraction failed")
         finally:
@@ -147,9 +157,18 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
         note = f"Updated with {new_count} more photo(s) — {total_images} total for this book."
         response["explanation"] = (note + " " + (response.get("explanation") or "")).strip()
 
+    submission_id = None
     try:
-        response["id"] = save_submission(response, merged.model_dump(), spotted, total_images)
+        submission_id = save_submission(response, merged.model_dump(), spotted, total_images)
+        response["id"] = submission_id
     except Exception as e:  # pragma: no cover - persistence is best-effort
         response.setdefault("caveats", []).append(f"(Not saved: {e})")
+
+    # Link any stored photos to this submission + session.
+    for rec in image_records:
+        try:
+            save_image(rec, submission_id=submission_id, session_id=session_id)
+        except Exception:  # pragma: no cover - best effort
+            pass
 
     return JSONResponse(response)
