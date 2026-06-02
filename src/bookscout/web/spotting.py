@@ -29,23 +29,31 @@ _SCALAR_FIELDS = [
 ]
 
 
-def merge_extractions(extractions: list[BookExtraction]) -> BookExtraction:
-    """Merge several per-image extractions into one (first non-empty wins per field).
+def merge_with_provenance(
+    extractions: list[BookExtraction],
+) -> tuple[BookExtraction, dict[str, int]]:
+    """Merge per-image extractions (first non-empty wins) AND track field provenance.
+
+    Returns ``(merged, provenance)`` where ``provenance`` maps each merged scalar field to the
+    index (in ``extractions``) of the photo that supplied it — so the analysis log can show
+    "publisher came from photo 2." Index 0 is the prior-session seed when one was prepended.
 
     Tracks the set of page types seen across all photos in ``image_types_seen`` so the verdict
-    knows what kind of evidence is actually present (a cover identifies the work; only a
+    knows what kind of evidence is present (a cover identifies the work; only a
     copyright/limitation page establishes the edition).
     """
     merged = BookExtraction()
+    provenance: dict[str, int] = {}
     raw_texts: list[str] = []
     bce: list[str] = []
     types_seen: list[str] = []
-    for e in extractions:
+    for idx, e in enumerate(extractions):
         if e is None:
             continue
         for field in _SCALAR_FIELDS:
             if getattr(merged, field) in (None, "") and getattr(e, field) not in (None, ""):
                 setattr(merged, field, getattr(e, field))
+                provenance[field] = idx
         # carry forward any types already accumulated (when merging a prior session seed)
         for t in e.image_types_seen or ([e.image_type] if e.image_type else []):
             if t and t not in types_seen:
@@ -57,6 +65,16 @@ def merge_extractions(extractions: list[BookExtraction]) -> BookExtraction:
     merged.image_type = types_seen[0] if types_seen else None
     merged.raw_text = "\n\n".join(raw_texts) or None
     merged.bce_indicators = list(dict.fromkeys(bce))
+    return merged, provenance
+
+
+def merge_extractions(extractions: list[BookExtraction]) -> BookExtraction:
+    """Merge several per-image extractions into one (first non-empty wins per field).
+
+    Back-compat wrapper around :func:`merge_with_provenance` for callers that don't need the
+    provenance map.
+    """
+    merged, _ = merge_with_provenance(extractions)
     return merged
 
 

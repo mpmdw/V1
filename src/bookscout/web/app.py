@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from bookscout.config import settings
 from bookscout.extraction import extract
 from bookscout.extraction.schemas import BookExtraction
+from bookscout.models.provider import get_provider
 from bookscout.store import (
     get_session,
     init_db,
@@ -22,8 +25,8 @@ from bookscout.store import (
     store_image,
 )
 from bookscout.web.resolve import resolve
-from bookscout.web.spotting import is_sufficient, merge_extractions, spotted_elements
-from bookscout.web.synthesize import build_response
+from bookscout.web.spotting import is_sufficient, merge_with_provenance, spotted_elements
+from bookscout.web.synthesize import build_analysis_log, build_response
 
 app = FastAPI(title="BookScout Web Beta")
 
@@ -80,6 +83,8 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
     extractions: list[BookExtraction] = []
     errors: list[str] = []
     image_records = []  # (ImageRecord) for successfully-read photos, linked after save
+    timing_ms: dict[str, float] = {}
+    _t_extract = time.perf_counter()
 
     for f in files:
         data = await f.read()
@@ -127,9 +132,12 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
         }
         return JSONResponse(payload)
 
-    # Merge the running session extraction (seed) with any new photos.
+    timing_ms["extract"] = (time.perf_counter() - _t_extract) * 1000
+
+    # Merge the running session extraction (seed) with any new photos, tracking which photo
+    # supplied each merged field (provenance) for the analysis log.
     to_merge = ([seed] if seed is not None else []) + extractions
-    merged = merge_extractions(to_merge)
+    merged, provenance = merge_with_provenance(to_merge)
     spotted = spotted_elements(merged)
     sufficient = is_sufficient(merged)
 
@@ -140,11 +148,25 @@ async def _identify(files: list[UploadFile], session_id: str) -> JSONResponse:
         pass
 
     # Resolve cheapest-first (knowledge -> rules -> online). Today only the online path
-    # answers, so this is byte-identical to calling run_search directly; resolution_path is
-    # stashed for PR-3b's analysis_log.
+    # answers, so this is byte-identical to calling run_search directly.
+    _t_resolve = time.perf_counter()
     judgment, resolution_path = resolve(merged, spotted) if sufficient else (None, "none")
+    timing_ms["resolve"] = (time.perf_counter() - _t_resolve) * 1000
 
     response = build_response(merged, spotted, sufficient, judgment)
+    # Full audit trail: what each photo yielded, field provenance, signals, agent + timing.
+    analysis_log = build_analysis_log(
+        to_merge,
+        provenance,
+        merged,
+        spotted,
+        judgment,
+        timing_ms,
+        resolution_path,
+        model_id=settings.model_id,
+        capabilities=get_provider().capabilities.model_dump(),
+    )
+    response["analysis_log"] = analysis_log
     response["session_id"] = session_id
     response["resolution_path"] = resolution_path  # which path answered (PR-3b analysis_log)
     response["images_analyzed"] = total_images

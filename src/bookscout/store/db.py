@@ -72,6 +72,11 @@ def init_db(db_path: Path | None = None) -> None:
         conn.execute(_SCHEMA)
         conn.execute(_SESSION_SCHEMA)
         conn.execute(_IMAGES_SCHEMA)
+        # Additive migration: analysis_log audit blob on existing submissions tables.
+        try:
+            conn.execute("ALTER TABLE submissions ADD COLUMN analysis_json TEXT")
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
 
 def get_session(session_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
@@ -128,8 +133,8 @@ def save_submission(
             """
             INSERT INTO submissions
                 (created_at, n_images, sufficient, title, value_low, value_high,
-                 extraction_json, spotted_json, response_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 extraction_json, spotted_json, response_json, analysis_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 datetime.now(UTC).isoformat(),
@@ -141,6 +146,7 @@ def save_submission(
                 json.dumps(extraction),
                 json.dumps(spotted),
                 json.dumps(response),
+                json.dumps(response.get("analysis_log")) if response.get("analysis_log") else None,
             ),
         )
         return int(cur.lastrowid)

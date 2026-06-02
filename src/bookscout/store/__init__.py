@@ -9,7 +9,7 @@ from bookscout.store.db import (
     save_session,
     save_submission,
 )
-from bookscout.store.images import ImageRecord, gc_orphans, store_image
+from bookscout.store.images import ImageRecord, export_manifest, gc_orphans, store_image
 
 __all__ = [
     "init_db",
@@ -21,5 +21,6 @@ __all__ = [
     "list_images",
     "store_image",
     "gc_orphans",
+    "export_manifest",
     "ImageRecord",
 ]
