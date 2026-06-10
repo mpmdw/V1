@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "bookscout"
 version = "0.1.0"
-description = "CLI tool for identifying rare book first editions from copyright page images"
+description = "Identify rare-book first editions from photos — web app using Claude vision + a web-search judgment agent"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

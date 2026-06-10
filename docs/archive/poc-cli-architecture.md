@@ -1,6 +1,11 @@
-# Book Scout POC — Architecture Specification
+# Book Scout POC — Architecture Specification *(archived)*
 
-> **For Claude Code:** This document specifies WHAT to build. You determine HOW to implement it.
+> ⚠️ **ARCHIVED — ORIGINAL CLI POC SPEC.** This specified the first proof-of-concept: an
+> offline CLI (`extract → match → rules → verdict`) with a local Qwen/MLX model, 50 seed books
+> and 6 publishers. That CLI still exists in the tree (`cli.py`, `pipeline.py`, `matching/`,
+> `rules/`, `verdict/`) and still works, but it is **dormant** — the live product is the web
+> app. See [`../../ROADMAP.md`](../../ROADMAP.md) for the plan of record. The publisher-rules
+> engine specified here is scheduled to be revived for the live path (roadmap Phase 3).
 
 ---
 
