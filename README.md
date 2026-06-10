@@ -91,7 +91,8 @@ Do not build from them; the plan of record is [ROADMAP.md](ROADMAP.md).
 
 | Document | Purpose |
 |----------|---------|
-| **[ROADMAP.md](ROADMAP.md)** | Single source of truth: settled direction, phased PR plan, decision log |
+| **[ROADMAP.md](ROADMAP.md)** | Single source of truth: settled direction, phase index, status table, decision log |
+| **[docs/plans/](docs/plans/README.md)** | Agent-ready execution specs per phase (checkpoints, validation runbooks, reflection) + the [feature catalog](docs/plans/FEATURES.md) |
 | **[CLAUDE.md](CLAUDE.md)** | Project context + conventions for agent-driven development |
 | **[WEB_BETA.md](WEB_BETA.md)** | Web app setup/run notes |
 | **[docs/archive/](docs/archive/README.md)** | Superseded plans (history only) |
