@@ -12,15 +12,17 @@ Browser (upload images) → /api/identify
   → Claude vision reads each page → fields          [models/vlm_client.py, extraction/]
   → merge + deterministic "spotted elements"        [web/spotting.py]
   → insufficient? → return "not enough to go on"
+  → resolve cheapest-first (today: online search)    [web/resolve.py]
   → Claude web-search agent → sourced judgment      [search/agent.py]
   → synthesize response (value gated by confidence) [web/synthesize.py]
-  → persist as text (SQLite)                         [store/db.py]
+  → persist text (SQLite) + photos (content-addressed) [store/]
 ```
 
 Nothing is hardcoded per book — the search agent researches whatever it sees, so it is not
 limited to the CLI's 10-book reference set. The local number-line logic uses the **minimum**
 number in the line (a true first shows a 1), which correctly flags descending lines. Phone
-photos are auto-downscaled before upload so large images don't fail.
+photos are auto-downscaled before upload so large images don't fail. Each verdict includes an
+expandable "Analysis details" audit (per-photo fields, provenance, timing).
 
 ## Run it
 ```bash
@@ -44,6 +46,8 @@ this beta does not do.
 - `BOOKSCOUT_MODEL_ID` — vision model that reads the page (default `claude-sonnet-4-6`).
 - `BOOKSCOUT_SEARCH_PROVIDER` = `anthropic` (default, native web_search) | `openrouter` (`:online`).
 - `BOOKSCOUT_VALUE_CONFIDENCE_THRESHOLD` — value is withheld below this (default 0.5).
+- `BOOKSCOUT_STORE_IMAGES` — photos are kept (deduped by sha256) under `data/images/` by
+  default for the future knowledge corpus; set `0` to disable. `BOOKSCOUT_IMAGE_DIR` moves it.
 - `BOOKSCOUT_WEB_PORT` / `BOOKSCOUT_WEB_HOST`.
 
 To use OpenRouter instead of Anthropic, set `BOOKSCOUT_BACKEND=openrouter`,
@@ -52,5 +56,6 @@ To use OpenRouter instead of Anthropic, set `BOOKSCOUT_BACKEND=openrouter`,
 
 ## Not done yet (intentionally)
 - Camera capture (upload-only for now), auth, deployment/hosting.
-- Storing the image pixels (we store text only); image-feature logging is future work.
-- Value calibration / model choice will need tuning against your real books.
+- The knowledge DB + feedback loop (verdicts aren't yet reused across scans) — see
+  `ROADMAP.md` Phases 2–4.
+- Value calibration / model choice will need tuning against your real books (ROADMAP M-3).

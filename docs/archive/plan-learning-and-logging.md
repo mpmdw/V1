@@ -1,6 +1,6 @@
 # Plan: Richer Logging, Cover-Confidence Fix, and a Learning Backend
 
-> ⚠️ **Superseded by [`ROADMAP.md`](./ROADMAP.md).** Thread 2 (cover-confidence fix +
+> ⚠️ **Superseded by [`ROADMAP.md`](../../ROADMAP.md).** Thread 2 (cover-confidence fix +
 > `image_type`) **shipped** as Phase 1 (commit `df8ba87`); the remaining threads are folded into
 > the roadmap's PR-3a/3b (image storage + analysis logging) and PR-4/5 (knowledge DB + feedback).
 > This file is kept for history — it records the Phase 1 rationale and the cover-bug diagnosis.

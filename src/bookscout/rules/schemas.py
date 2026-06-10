@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel
 
 
-class RuleType(str, Enum):
+class RuleType(StrEnum):
     NUMBER_LINE_STARTS_WITH = "NUMBER_LINE_STARTS_WITH"
     NUMBER_LINE_ABSENT = "NUMBER_LINE_ABSENT"
     REQUIRES_STATEMENT = "REQUIRES_STATEMENT"

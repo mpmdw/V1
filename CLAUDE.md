@@ -17,11 +17,13 @@ points. We extract structured fields from the photos, compute deterministic "spo
 (number lines, edition statements, limitation pages), and let a web-search agent research the
 specific edition and value — returning a confidence-scored, *sourced* verdict rather than an
 unexplained guess. Evidence is gated: a cover identifies the *work*; only a copyright/limitation
-page establishes the *edition*.
+page establishes the *edition*. Long-term, online search bootstraps a knowledge DB + publisher
+rules that resolve most books locally (see the roadmap's north stars).
 
 > **Note:** an earlier CLI/MLX/Qwen proof-of-concept (offline `extract → match → rules →
 > verdict`) still lives in the tree (`cli.py`, `pipeline.py`, `matching/`, `rules/`, `verdict/`)
-> but is **dormant** — not wired into the web flow. New work targets the web app.
+> but is **dormant** — not wired into the web flow. New work targets the web app. The rules
+> engine returns to the live path in roadmap Phase 3 (PR D-2).
 
 ---
 
@@ -29,12 +31,13 @@ page establishes the *edition*.
 
 | Document | Read When |
 |----------|-----------|
-| `ROADMAP.md` | **Start here.** North-star architecture, locked decisions, and the PR-by-PR plan with acceptance criteria. |
-| `ARCHITECTURE.md` | Older component specs/schemas (CLI-era; partly historical). |
-| `PLAN_LEARNING_AND_LOGGING.md` | Background on shipped evidence gating + the planned learning backend. |
+| `ROADMAP.md` | **Start here, always.** The single source of truth: settled direction, locked decisions, functionality-preservation invariants, the phased PR plan with acceptance criteria, and the decision log. |
+| `WEB_BETA.md` | Run/setup notes for the web app. |
+| `docs/archive/README.md` | Index of superseded plans (old visions, the CLI POC spec). Historical context only — **never build from these.** |
 
 Work through `ROADMAP.md` one PR at a time. Each PR is self-contained and lists its own
-acceptance criteria.
+acceptance criteria. If you make a judgment call the plan didn't dictate, append a dated
+entry to the roadmap's Decision log (§9) in the same PR.
 
 ---
 
@@ -61,12 +64,17 @@ path**, not the web app.
 ## Project Structure
 
 ```
-bookscout/
+V1/
 ├── CLAUDE.md              ← You are here
-├── ROADMAP.md             ← Start here: plan + PRs
+├── ROADMAP.md             ← Start here: settled plan + phased PRs + decision log
 ├── README.md
+├── WEB_BETA.md            ← Run notes
 ├── pyproject.toml
 ├── Makefile
+│
+├── docs/
+│   ├── archive/           ← Superseded specs (banners explain status). Don't build from.
+│   └── metrics/           ← Eval baselines/reports (from roadmap Phase 2 on)
 │
 ├── src/bookscout/
 │   ├── config.py          # Settings (pydantic-settings)
@@ -74,8 +82,9 @@ bookscout/
 │   ├── web/               # The live app
 │   │   ├── app.py         # FastAPI: /api/identify, /api/history, / (upload UI)
 │   │   ├── server.py      # `bookscout-web` entry point
-│   │   ├── spotting.py    # merge_extractions, spotted_elements, number_line_signal, gating
-│   │   ├── synthesize.py  # build_response: evidence gating + value gating
+│   │   ├── resolve.py     # cheapest-first: knowledge → rules → online (1–2 are stubs)
+│   │   ├── spotting.py    # merge_with_provenance, spotted_elements, number_line_signal, gating
+│   │   ├── synthesize.py  # build_response + build_analysis_log: evidence/value gating
 │   │   └── static/index.html
 │   │
 │   ├── extraction/        # image -> BookExtraction
@@ -87,19 +96,21 @@ bookscout/
 │   │   ├── agent.py       # run_search(extraction, spotted) -> SearchJudgment
 │   │   └── schemas.py     # SearchJudgment, Source
 │   │
-│   ├── models/            # pluggable vision backends
-│   │   └── vlm_client.py  # get_vlm_client(); anthropic|openrouter|transformers
+│   ├── models/            # the swappable provider seam
+│   │   ├── provider.py    # ModelProvider Protocol, AnthropicProvider, get_provider()
+│   │   └── vlm_client.py  # vision backends: anthropic|openrouter|transformers
 │   │
 │   ├── store/             # SQLite persistence
-│   │   └── db.py          # submissions + sessions tables
+│   │   ├── db.py          # submissions + sessions + images tables
+│   │   └── images.py      # content-addressed photo store (sha256)
 │   │
-│   ├── data/loader.py     # reference-data loaders (CLI-era)
+│   ├── data/loader.py     # reference-data loaders (publishers.json — Phase 3 reuse)
 │   │
 │   └── (dormant CLI path) cli.py, pipeline.py, matching/, rules/, verdict/
 │
-├── data/                  # books.json, publishers.json, test_manifest.json
-├── tests/
-└── scripts/evaluate.py
+├── data/                  # publishers.json, books.json; data/images/ (gitignored photos)
+├── tests/                 # offline, monkeypatched; 87 tests
+└── scripts/               # evaluate.py (CLI-era; web eval arrives in roadmap M-2)
 ```
 
 ---
@@ -192,7 +203,8 @@ class SearchJudgment(BaseModel):
     error: str | None                        # set on expected failure; degrade gracefully
 ```
 
-The browser-facing response shape is assembled in `web/synthesize.py:build_response`.
+The browser-facing response shape is assembled in `web/synthesize.py:build_response`; its
+keys are a **frozen, additive-only contract** — see ROADMAP §4 (functionality preservation).
 
 ---
 
@@ -214,27 +226,35 @@ make format && make lint && make test
 
 Key env vars (all optional except the API key): `ANTHROPIC_API_KEY`,
 `BOOKSCOUT_BACKEND` (vision backend), `BOOKSCOUT_SEARCH_PROVIDER`,
-`BOOKSCOUT_WEB_HOST` / `BOOKSCOUT_WEB_PORT`, `BOOKSCOUT_VALUE_CONFIDENCE_THRESHOLD`. See
-`config.py` for the full list. (PR-3a adds `BOOKSCOUT_STORE_IMAGES` / `BOOKSCOUT_IMAGE_DIR`.)
+`BOOKSCOUT_WEB_HOST` / `BOOKSCOUT_WEB_PORT`, `BOOKSCOUT_VALUE_CONFIDENCE_THRESHOLD`,
+`BOOKSCOUT_STORE_IMAGES` / `BOOKSCOUT_IMAGE_DIR`. See `config.py` for the full list.
 
 ---
 
 ## Development Workflow
 
-1. **Read the next PR** in `ROADMAP.md`.
+1. **Read the next PR** in `ROADMAP.md` (§8 status table says which one).
 2. **Branch**, build only that PR's scope.
 3. **Add tests** in `tests/` (offline; mirror existing patterns).
-4. **Run** `make format && make lint && make test`.
-5. **Update the status table** in `ROADMAP.md` and open the PR.
+4. **Run** `make format && make lint && make test` (plus `make eval-offline` once M-2 exists).
+5. **Update the status table** in `ROADMAP.md` (and the Decision log if you made a call) and
+   open the PR.
 
-Don't pull later phases forward. Each PR is independently shippable.
+Don't pull later phases forward. Each PR is independently shippable. Check the
+**functionality-preservation invariants** (ROADMAP §4) before declaring done.
 
 ---
 
 ## What NOT to Build (out of scope until the roadmap says so)
 
-- ML / embeddings / similarity search (deferred to the local-provider phase)
-- Hosted DB (PostgreSQL), user auth, multi-tenant accounts
-- Reviving/expanding the dormant CLI path
+- **Knowledge-DB features before the eval harness exists** (Phase 2 gates Phase 4 — this is
+  a locked decision)
+- Serving an `unverified` knowledge fact as an authoritative answer (graded trust: it may
+  only narrow a search)
+- ML / embeddings / visual-similarity search (deferred until after the local provider, S-3)
+- Hosted DB (PostgreSQL), user auth, multi-tenant accounts, public deployment
+- Reviving/expanding the dormant CLI path (its `rules/` engine is reused in D-2; the CLI
+  itself awaits decision point DP-1)
+- New planning documents — direction changes go in the ROADMAP Decision log
 
 See `ROADMAP.md` for the full plan.
