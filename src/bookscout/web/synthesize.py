@@ -7,11 +7,52 @@ from typing import Any
 from bookscout.config import settings
 from bookscout.extraction.schemas import BookExtraction
 from bookscout.search.schemas import SearchJudgment
-from bookscout.web.spotting import has_edition_evidence, number_line_signal
+from bookscout.web.spotting import _SCALAR_FIELDS, has_edition_evidence, number_line_signal
 
 # Max confidence allowed for an identification made without copyright-page evidence
 # (a cover identifies the work, not the edition).
 _COVER_CONFIDENCE_CAP = 0.4
+
+
+def build_analysis_log(
+    extractions: list[BookExtraction],
+    provenance: dict[str, int],
+    merged: BookExtraction,
+    spotted: list[dict[str, Any]],
+    judgment: SearchJudgment | None,
+    timing_ms: dict[str, float],
+    resolution_path: str,
+    model_id: str,
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble the auditable "what it saw / analyzed / used" record (additive to the response).
+
+    Captures, per run: each image (index, type, which fields it yielded), the merged-field
+    provenance, the signals computed, the agent prompt size + source count, per-stage timing,
+    the model + capabilities, and which resolution path answered.
+    """
+    images = []
+    for idx, e in enumerate(extractions):
+        if e is None:
+            continue
+        fields_found = [f for f in _SCALAR_FIELDS if getattr(e, f, None) not in (None, "")]
+        images.append({"index": idx, "image_type": e.image_type, "fields_found": fields_found})
+
+    sources = judgment.sources if judgment else []
+    return {
+        "images": images,
+        "field_provenance": provenance,  # merged field -> source image index
+        "signals": spotted,  # the deterministic "spotted elements"
+        "agent": {
+            "model_id": model_id,
+            "capabilities": capabilities or {},
+            "n_sources": len(sources),
+            "explanation_chars": len(judgment.explanation) if judgment else 0,
+            "error": judgment.error if judgment else None,
+        },
+        "resolution_path": resolution_path,
+        "timing_ms": {k: round(v, 1) for k, v in timing_ms.items()},
+    }
 
 
 def _photo_suggestions(ext: BookExtraction) -> list[str]:

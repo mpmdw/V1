@@ -23,6 +23,23 @@ def test_init_save_list(tmp_path):
     assert rows[0]["sufficient"] == 1
 
 
+def test_save_submission_persists_analysis_json(tmp_path):
+    p = tmp_path / "test.db"
+    import json
+    import sqlite3
+
+    response = {
+        "sufficient_evidence": True,
+        "identification": {"title": "Dune"},
+        "analysis_log": {"resolution_path": "online", "timing_ms": {"extract": 10}},
+    }
+    rid = db.save_submission(response, {"title": "Dune"}, [], 1, db_path=p)
+    with sqlite3.connect(p) as conn:
+        row = conn.execute("SELECT analysis_json FROM submissions WHERE id = ?", (rid,)).fetchone()
+    assert row[0] is not None
+    assert json.loads(row[0])["resolution_path"] == "online"
+
+
 def test_list_orders_desc(tmp_path):
     p = tmp_path / "test.db"
     for i in range(3):

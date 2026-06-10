@@ -49,6 +49,10 @@
   .sources { margin-top: 12px; }
   .sources summary { cursor: pointer; font-weight: 600; color: var(--accent); }
   .sources ul { margin: 8px 0 0; }
+  .analysis { margin-top: 12px; }
+  .analysis summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+  .analysis ul { margin: 4px 0 8px; }
+  .analysis .sig { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -187,8 +191,35 @@ function render(d) {
       uniq.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join('') +
       `</ul></details>`;
   }
-  html += suggestions(d) + caveats(d) + sessionFooter(d) + `</div>`;
+  html += suggestions(d) + caveats(d) + analysisDetails(d) + sessionFooter(d) + `</div>`;
   result.innerHTML = html;
+}
+
+// Collapsible audit panel: what each photo yielded, provenance, signals, timing, path.
+function analysisDetails(d){
+  const a = d.analysis_log;
+  if (!a) return '';
+  let h = `<details class="analysis"><summary>Analysis details</summary>`;
+  if ((a.images||[]).length) {
+    h += `<div class="sig">Photos:</div><ul>` + a.images.map(im =>
+      `<li>#${im.index} <b>${esc(im.image_type||'?')}</b> → ${(im.fields_found||[]).map(esc).join(', ')||'—'}</li>`
+    ).join('') + `</ul>`;
+  }
+  if (a.field_provenance && Object.keys(a.field_provenance).length) {
+    h += `<div class="sig">Field provenance (field → photo #):</div><ul>` +
+      Object.entries(a.field_provenance).map(([k,v]) => `<li>${esc(k)} → #${v}</li>`).join('') + `</ul>`;
+  }
+  const ag = a.agent || {};
+  h += `<div class="sig">Resolved via <b>${esc(a.resolution_path||'?')}</b>`;
+  if (ag.model_id) h += ` · model ${esc(ag.model_id)}`;
+  if (ag.n_sources != null) h += ` · ${ag.n_sources} sources`;
+  if (ag.error) h += ` · <span class="caveat">${esc(ag.error)}</span>`;
+  h += `</div>`;
+  if (a.timing_ms) {
+    h += `<div class="sig">Timing: ` +
+      Object.entries(a.timing_ms).map(([k,v]) => `${esc(k)} ${Math.round(v)}ms`).join(' · ') + `</div>`;
+  }
+  return h + `</details>`;
 }
 
 function suggestions(d){

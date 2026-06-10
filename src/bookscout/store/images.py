@@ -103,6 +103,50 @@ def store_image(
     )
 
 
+def export_manifest(out_path: Path | None = None) -> Path:
+    """Write ``images.jsonl`` pairing each stored image with its submission fields + verdict.
+
+    The seed of the publishing-info dataset: one JSON line per image row joined to its
+    submission's extraction and final response. Returns the path written.
+    """
+    import json
+    import sqlite3
+
+    from bookscout.store.db import _path  # local import to avoid a cycle at module load
+
+    out = Path(out_path) if out_path is not None else (settings.image_dir / "images.jsonl")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    with sqlite3.connect(_path(None)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT i.sha256, i.stored_path, i.image_type, i.width, i.height,
+                   s.extraction_json, s.response_json
+            FROM images i LEFT JOIN submissions s ON i.submission_id = s.id
+            ORDER BY i.created_at
+            """
+        ).fetchall()
+
+    with out.open("w", encoding="utf-8") as f:
+        for r in rows:
+            rec = {
+                "sha256": r["sha256"],
+                "stored_path": r["stored_path"],
+                "image_type": r["image_type"],
+                "width": r["width"],
+                "height": r["height"],
+                "extraction": json.loads(r["extraction_json"]) if r["extraction_json"] else None,
+                "verdict": (
+                    json.loads(r["response_json"]).get("identification")
+                    if r["response_json"]
+                    else None
+                ),
+            }
+            f.write(json.dumps(rec) + "\n")
+    return out
+
+
 def gc_orphans(known_sha256: set[str], image_dir: Path | None = None) -> int:
     """Delete stored image files whose sha256 is not in ``known_sha256``; return count removed.
 
