@@ -31,13 +31,16 @@ rules that resolve most books locally (see the roadmap's north stars).
 
 | Document | Read When |
 |----------|-----------|
-| `ROADMAP.md` | **Start here, always.** The single source of truth: settled direction, locked decisions, functionality-preservation invariants, the phased PR plan with acceptance criteria, and the decision log. |
+| `ROADMAP.md` | **Start here, always.** Direction, locked decisions, functionality-preservation invariants (§4), the **status table** (§8 — only status source), decision log (§9), and the phase index (§6). |
+| `docs/plans/README.md` | **When told "work on Phase N" or "work on feature X".** The execution protocol: PR loop, checkpoints, validation, mandatory reflection, worklogs, abort rules. |
+| `docs/plans/PHASE-*.md` | The per-PR execution specs (work breakdowns, runbooks, acceptance criteria) for the phase you're working. |
+| `docs/plans/FEATURES.md` | Feature catalog: shipped / planned (PR ids) / backlog (`B-#`) / rejected. |
 | `WEB_BETA.md` | Run/setup notes for the web app. |
 | `docs/archive/README.md` | Index of superseded plans (old visions, the CLI POC spec). Historical context only — **never build from these.** |
 
-Work through `ROADMAP.md` one PR at a time. Each PR is self-contained and lists its own
-acceptance criteria. If you make a judgment call the plan didn't dictate, append a dated
-entry to the roadmap's Decision log (§9) in the same PR.
+Work one PR at a time: check ROADMAP §8 for the next PR, open its phase doc, follow the
+execution loop in `docs/plans/README.md`. If you make a judgment call the plan didn't
+dictate, append a dated entry to the roadmap's Decision log (§9) in the same PR.
 
 ---
 
@@ -73,6 +76,7 @@ V1/
 ├── Makefile
 │
 ├── docs/
+│   ├── plans/             ← Execution specs: README (protocol), PHASE-1..5, FEATURES.md
 │   ├── archive/           ← Superseded specs (banners explain status). Don't build from.
 │   └── metrics/           ← Eval baselines/reports (from roadmap Phase 2 on)
 │
@@ -233,15 +237,18 @@ Key env vars (all optional except the API key): `ANTHROPIC_API_KEY`,
 
 ## Development Workflow
 
-1. **Read the next PR** in `ROADMAP.md` (§8 status table says which one).
-2. **Branch**, build only that PR's scope.
+1. **Find the next PR** in `ROADMAP.md` §8, then open its spec in `docs/plans/PHASE-*.md`.
+2. **Follow the execution loop** in `docs/plans/README.md`: orient (re-verify cited code) →
+   preflight → branch → work the breakdown checkpoint by checkpoint → validate (runbook) →
+   **reflect (required)** → record (status table + phase-doc worklog + decision log).
 3. **Add tests** in `tests/` (offline; mirror existing patterns).
-4. **Run** `make format && make lint && make test` (plus `make eval-offline` once M-2 exists).
-5. **Update the status table** in `ROADMAP.md` (and the Decision log if you made a call) and
-   open the PR.
+4. **Run the gate:** `make format && make lint && make test` (plus `make eval-offline` once
+   M-2 exists). Venv note: `PATH="$PWD/.venv/bin:$PATH" make …` if ruff/pytest aren't found.
+5. **Done** = acceptance criteria checked, gate green, §4 invariants intact, worklog written,
+   status updated.
 
-Don't pull later phases forward. Each PR is independently shippable. Check the
-**functionality-preservation invariants** (ROADMAP §4) before declaring done.
+Don't pull later phases forward. Each PR is independently shippable. A clean abort with a
+worklog entry beats a forced merge (see the abort protocol in `docs/plans/README.md`).
 
 ---
 
